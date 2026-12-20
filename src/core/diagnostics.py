@@ -142,7 +142,9 @@ class DiagnosticsCollector:
     def get_startup_items(self) -> list[dict[str, Any]]:
         """Retorna itens configurados na inicialização do sistema."""
         return self._run_json_list(
-            "@(Get-CimInstance Win32_StartupCommand | Select-Object Name, Command, Location) "
+            "@(Get-CimInstance Win32_StartupCommand "
+            "| Where-Object { $_.Location -notmatch 'S-1-5-(18|19|20)' } "
+            "| Select-Object Name, Command, Location) "
             "| ConvertTo-Json -Depth 3"
         )
 

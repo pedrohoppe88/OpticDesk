@@ -6,6 +6,7 @@ import queue
 import threading
 import webbrowser
 from tkinter import StringVar
+from time import monotonic
 from typing import cast
 
 import customtkinter as ctk
@@ -50,6 +51,8 @@ class OptiDeskApp(ctk.CTk):
         self.dry_run = ctk.BooleanVar(value=False)
         self.profile = StringVar(value="modesto")
         self._busy = False
+        self._diagnostics_cache: tuple[float, str] | None = None
+        self._diagnostics_cache_ttl_sec = 30.0
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -207,6 +210,15 @@ class OptiDeskApp(ctk.CTk):
     def _collect_diagnostics(self) -> None:
         if self._busy:
             return
+        if self._diagnostics_cache is not None:
+            cached_at, cached_text = self._diagnostics_cache
+            if monotonic() - cached_at <= self._diagnostics_cache_ttl_sec:
+                self.diagnostics_text.delete("1.0", "end")
+                self.diagnostics_text.insert(
+                    "1.0",
+                    cached_text + "\n[Resultado reutilizado da coleta recente.]",
+                )
+                return
         self._set_busy(True)
         self.diagnostics_text.delete("1.0", "end")
         self.diagnostics_text.insert("1.0", "Coletando diagnóstico...\n")
@@ -233,6 +245,7 @@ class OptiDeskApp(ctk.CTk):
     def _finish_diagnostics(self, text: str) -> None:
         self.diagnostics_text.delete("1.0", "end")
         self.diagnostics_text.insert("1.0", text)
+        self._diagnostics_cache = (monotonic(), text)
         self._set_busy(False)
 
     def _run_selected_tasks(self) -> None:

@@ -43,6 +43,19 @@ pip install -r requirements.txt
 pytest
 ```
 
+## Executar pelo executável
+
+Na raiz do projeto, execute `OptiDesk-atualizado.exe` com duplo clique.
+
+O aplicativo solicitará elevação UAC antes de iniciar. Tarefas `SISTEMA` e `HKLM`
+necessitam dessa elevação; o modo Dry-Run pode ser usado sem alterações reais.
+
+Para gerar novamente o executável:
+
+```powershell
+.\build.ps1
+```
+
 ## Roadmap de Implementação
 
 - [x] Documentação, proposta e regras do projeto

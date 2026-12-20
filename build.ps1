@@ -8,11 +8,14 @@ if (Test-Path "assets/icon.ico") {
     Write-Warning "assets/icon.ico nao encontrado. Gerando executavel sem icone customizado."
 }
 
-pyinstaller `
+python -m PyInstaller `
     --noconfirm `
     --onefile `
     --windowed `
     --uac-admin `
-    --name "TI-Optimizer" `
+    --name "OptiDesk-atualizado" `
+    --distpath "." `
+    --workpath "build" `
+    --specpath "build" `
     @IconArgs `
     src/main.py
