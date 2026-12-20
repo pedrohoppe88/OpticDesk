@@ -1,188 +1,393 @@
 # OptiDesk
 
-O OptiDesk é uma aplicação desktop para técnicos de suporte reunirem diagnóstico, manutenção e registros de execução em um único ambiente no Windows.
+Aplicação desktop para diagnósticos, manutenção e registro de ações administrativas no Windows.
 
-O projeto foi criado para tornar operações administrativas mais previsíveis e auditáveis: antes de alterar o sistema, ele coleta o estado atual, registra os comandos selecionados e mantém arquivos locais com baseline, resultado das tarefas e backups.
+O OptiDesk centraliza operações que normalmente seriam executadas em diferentes ferramentas do sistema em uma interface única e auditável. Antes de alterar o ambiente, o aplicativo coleta o estado atual, permite revisar e simular os comandos, cria backups e gera logs e relatórios para acompanhamento.
 
-## Objetivo
+> O projeto não promete melhorias automáticas de desempenho. Ele fornece diagnóstico, execução controlada e evidências para que o técnico tome decisões com base no estado real da máquina.
 
-Reduzir a execução improvisada de comandos no Windows e oferecer uma interface organizada para:
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=python)](https://www.python.org/)
+[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
+[![CustomTkinter](https://img.shields.io/badge/UI-CustomTkinter-1F6AA5)](https://github.com/TomSchimansky/CustomTkinter)
+[![PowerShell](https://img.shields.io/badge/Comandos-PowerShell-5391FE?logo=powershell&logoColor=white)](https://learn.microsoft.com/powershell/)
+[![pytest](https://img.shields.io/badge/Testes-pytest-0A9EDC?logo=pytest&logoColor=pytest)](https://pytest.org/)
 
-- diagnosticar hardware e estado geral do sistema;
-- selecionar tarefas por perfil;
-- revisar os comandos antes da execução;
-- executar em modo Dry-Run;
-- registrar o resultado de cada tarefa;
-- preservar o estado necessário para auditoria e reversão parcial;
-- medir o estado imediato e, após reinício, confirmar uma nova medição.
+---
 
-O OptiDesk não promete melhoria automática de FPS, tempo de inicialização ou desempenho. Os ganhos dependem do hardware, da carga atual e da causa real do problema.
+## Sumário
 
-## Recursos
+- [Para que o projeto foi criado](#para-que-o-projeto-foi-criado)
+- [Funcionalidades](#funcionalidades)
+- [O que o OptiDesk não faz](#o-que-o-optidesk-não-faz)
+- [Fluxo de uso](#fluxo-de-uso)
+- [Stack tecnológica](#stack-tecnológica)
+- [Arquitetura](#arquitetura)
+- [Estrutura de pastas](#estrutura-de-pastas)
+- [Execução em desenvolvimento](#execução-em-desenvolvimento)
+- [Testes](#testes)
+- [Gerar o executável](#gerar-o-executável)
+- [Dados locais](#dados-locais)
+- [Limitações conhecidas](#limitações-conhecidas)
+- [Documentação](#documentação)
 
-### Diagnóstico
+---
 
-O aplicativo coleta informações somente leitura, incluindo:
+## Para que o projeto foi criado
+
+Tarefas administrativas no Windows podem exigir vários utilitários, parâmetros elevados, registros do Registro do Windows e controle manual de alterações.
+
+O OptiDesk foi desenvolvido para reunir essas operações em um ambiente organizado, com foco em:
+
+- reduzir comandos improvisados;
+- tornar a seleção de tarefas explícita;
+- registrar o estado antes e depois da execução;
+- evitar alterações sem confirmação;
+- separar diagnósticos de operações modificadoras;
+- preservar informações relevantes para auditoria;
+- permitir que o técnico revise o que será executado antes de confirmar.
+
+O público principal são técnicos de suporte N1/N2 e ambientes onde a rastreabilidade das operações é importante.
+
+## Funcionalidades
+
+### Diagnóstico do sistema
+
+O aplicativo coleta informações somente leitura por CIM/WMI e ferramentas nativas do Windows:
 
 - discos físicos e estado de integridade;
-- atividade e fila de disco;
+- atividade, fila e taxa de bytes dos discos;
 - memória disponível e processos com maior uso de RAM;
-- uso acumulado de CPU por processo;
-- uptime e tempo registrado pelo evento de inicialização;
-- TRIM, plano de energia e gerenciamento automático do pagefile;
-- itens de inicialização e presença de bateria;
-- análise do Component Store via DISM sob demanda.
+- CPU acumulada por processo;
+- uptime do sistema;
+- estado do TRIM;
+- plano de energia ativo;
+- gerenciamento automático do pagefile;
+- itens de inicialização;
+- presença de bateria;
+- tempo de inicialização registrado pelo evento 100 do Windows.
 
-### Execução de tarefas
+A análise completa da Component Store do Windows é separada e executada sob demanda.
 
-Os perfis Corporativo, PC Modesto e Gamer filtram as tarefas exibidas, mas não aplicam alterações automaticamente. Todas as caixas começam desmarcadas.
+### Catálogo de tarefas
 
-<<<<<<< HEAD
-Entre as tarefas disponíveis estão:
-=======
-## Fixa técnica
->>>>>>> 68c76ca34261a82e2e86af6f499a4b52e5f2b08c
+As tarefas podem ser filtradas pelos perfis:
+
+- **Corporativo**
+- **PC Modesto**
+- **Gamer**
+
+Os perfis filtram a interface, mas não aplicam alterações automaticamente. Todas as tarefas começam desmarcadas e exigem seleção explícita.
+
+Exemplos de operações disponíveis:
 
 - reparo da imagem do Windows com DISM;
 - verificação dos arquivos protegidos com SFC;
 - otimização da unidade do sistema;
-- limpeza segura do cache DNS e temporários;
-- ajustes de interface;
-- Modo de Jogo e captura em segundo plano;
-- aplicativos em segundo plano;
-- Inicialização Rápida;
-- plano de energia;
-- limpeza de componentes antigos do Windows Update, separada e expressamente selecionável.
+- limpeza do cache DNS;
+- limpeza de temporários do usuário;
+- esvaziamento da lixeira;
+- ajustes de animação e transparência;
+- Modo de Jogo;
+- desativação de Game DVR e captura em segundo plano;
+- desativação de aplicativos em segundo plano;
+- desativação da Inicialização Rápida;
+- ativação do plano de alto desempenho;
+- limpeza de componentes antigos do Windows Update.
 
-### Segurança operacional
+A limpeza de componentes do Windows Update é uma operação irreversível e permanece separada das demais tarefas.
 
-- modo Dry-Run antes da execução real;
-- solicitação UAC para operações elevadas;
-- bloqueio de tarefas `SISTEMA`/`HKLM` sem privilégio administrativo;
-- proteção adicional contra alteração de HKCU em usuário de processo diferente do usuário interativo;
-- backup de estado antes das alterações;
-- exportação das principais chaves HKCU;
-- registro individual de tarefas concluídas, parciais, ignoradas e falhas;
-- scripts em texto claro, sem `-EncodedCommand` ou ofuscação;
-- armazenamento separado dos arquivos de diagnóstico, execução e backup.
+### Simulação
+
+O modo **Dry-Run** registra a execução que seria feita sem aplicar comandos modificadores.
+
+A coleta de diagnóstico continua real e somente leitura, permitindo revisar o estado do sistema antes da execução.
+
+### Backup e reversão
+
+Antes das alterações reais, o aplicativo tenta:
+
+- criar um Ponto de Restauração do Windows;
+- exportar duas chaves HKCU em arquivos `.reg`;
+- capturar o estado real das propriedades do Registro alteradas;
+- capturar o plano de energia ativo;
+- salvar o estado em JSON.
+
+O core oferece APIs de restauração para propriedades do Registro, grupos de propriedades e plano de energia.
+
+Na interface atual, a restauração completa ainda não possui um fluxo guiado.
 
 ### Logs e relatórios
 
-Uma execução cria uma sessão própria com:
+Cada execução cria uma sessão identificada por data e hora. Os arquivos podem incluir:
 
 - `baseline.json`;
 - `after_immediate.json`;
-- `after_reboot.json`, quando a validação pós-reinício é realizada;
+- `after_reboot.json`;
 - `report.json`;
 - `report.html`;
 - `session_state.json`;
 - log diário em `logs/`;
-- log específico da execução.
+- log específico em `execution_<sessão>.log`.
 
-Os valores imediatos não são classificados como ganho confirmado. A validação pós-reinício é manual e exige um novo evento de inicialização do Windows.
+As métricas imediatas são mantidas como pendentes até que haja uma validação adequada. A validação pós-reinício exige um novo evento de inicialização do Windows.
+
+### Proteção operacional
+
+- solicita elevação UAC para operações administrativas;
+- bloqueia tarefas `SISTEMA`/`HKLM` sem privilégios administrativos;
+- compara o usuário atual com o usuário interativo do Windows antes de tarefas HKCU;
+- cria a chave do Registro antes de aplicar uma propriedade;
+- salva `existed`, valor e tipo das propriedades existentes;
+- usa scripts em texto claro;
+- não utiliza `-EncodedCommand` ou ofuscação;
+- não implementa limpadores de RAM;
+- não desativa proteções do Windows.
 
 ## O que o OptiDesk não faz
 
-- não implementa limpador de RAM ou limpador de Registro;
-- não desativa Defender, VBS/Integridade da Memória ou pagefile;
-- não usa `DISM /ResetBase`, `compact.exe` ou alterações de `bcdedit`/HPET;
+- não implementa limpador de memória RAM;
+- não implementa limpador de Registro;
+- não desativa Microsoft Defender;
+- não desativa VBS ou Integridade da Memória;
+- não desativa o gerenciamento automático do pagefile;
+- não usa `DISM /ResetBase`;
+- não usa `compact.exe`;
+- não aplica ajustes de `bcdedit` ou HPET;
 - não mede FPS, GPU, temperatura ou VRAM de forma contínua;
-- não identifica sozinho a causa de travamentos;
-- não garante ganho de desempenho;
-- não possui, na interface atual, fluxo guiado de restauração completa;
-- não interpreta código zero de todo comando nativo como confirmação isolada do resultado.
+- não identifica automaticamente a causa de travamentos;
+- não garante ganho de FPS, redução de boot ou aumento de desempenho;
+- não substitui diagnóstico técnico especializado;
+- não oferece restauração completa guiada na interface atual.
 
-Essas limitações são aplicadas deliberadamente para evitar ações irreversíveis, difíceis de auditar ou sem relação direta com a causa do problema.
+Os recursos foram limitados deliberadamente para evitar ações arriscadas, difíceis de auditar ou sem relação direta com a causa de um problema.
 
-## Como utilizar
+## Fluxo de uso
 
-1. Abra a opção **Diagnóstico** e registre o estado atual.
-2. Na aba **Otimização**, escolha o perfil e revise os avisos e tarefas disponíveis.
-3. Ative o modo **Dry-Run** e confira os comandos na aba **Logs**.
-4. Execute apenas as tarefas necessárias em execução real e como Administrador quando solicitado.
-5. Confira o resumo, o log da sessão e os arquivos em `backups/`.
-6. Reinicie o computador quando houver tarefas que exigem reinício.
-7. Aguarde a inicialização estabilizar e use **Validar pós-reinício** na aba **Logs**.
+1. Abra o OptiDesk e execute a coleta em **Diagnóstico**.
+2. Na aba **Otimização**, selecione um perfil e revise as tarefas disponíveis.
+3. Confira os avisos e o escopo de cada tarefa.
+4. Ative o modo **Dry-Run** e revise os logs.
+5. Desative o Dry-Run somente após a revisão.
+6. Execute como Administrador quando houver tarefas `SISTEMA` ou `HKLM`.
+7. Confira o resumo, o log da sessão e os arquivos em `backups/`.
+8. Reinicie o computador quando necessário.
+9. Aguarde a inicialização estabilizar e use **Validar pós-reinício** na aba **Logs**.
 
-A restauração pelo core existe, mas ainda não possui botão ou fluxo completo na interface. Antes de restaurar, revise o arquivo JSON do backup e execute com os privilégios necessários.
+---
 
-## Ficha técnica
+## Stack tecnológica
 
-| Tema | Implementação |
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=python)](https://www.python.org/)
+[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
+[![CustomTkinter](https://img.shields.io/badge/UI-CustomTkinter-1F6AA5)](https://github.com/TomSchimansky/CustomTkinter)
+[![PowerShell](https://img.shields.io/badge/Comandos-PowerShell-5391FE?logo=powershell&logoColor=white)](https://learn.microsoft.com/powershell/)
+[![pytest](https://img.shields.io/badge/Testes-pytest-0A9EDC?logo=pytest&logoColor=pytest)](https://pytest.org/)
+
+| Tecnologia | Uso no projeto |
 |---|---|
-| Linguagem | Python 3.11+ |
-| Interface | CustomTkinter |
-| Sistema operacional | Windows 10/11 |
-| Execução administrativa | PowerShell com UAC |
-| Concorrência | `threading.Thread`, `subprocess.Popen` e `queue.Queue` |
-| Empacotamento | PyInstaller |
-| Testes | pytest |
-| Arquitetura | separação entre `src/ui`, `src/core` e `src/utils` |
-| Dados locais | logs, backups e sessões em diretórios graváveis |
+| Python 3.11+ | Linguagem principal e processamento dos dados |
+| CustomTkinter | Interface gráfica desktop |
+| PowerShell 5.1+ | Execução de tarefas e coleta de informações do Windows |
+| CIM/WMI | Diagnóstico por dados estruturados |
+| DISM e SFC | Reparo e verificação da imagem do Windows |
+| PyInstaller | Empacotamento em executável único |
+| pytest | Testes automatizados |
+| threading | Execução assíncrona sem bloquear a interface |
+| subprocess.Popen | Processo do PowerShell em thread separada |
+| queue.Queue | Comunicação entre execução e interface |
 
-Principais módulos:
+---
 
-- `src/ui/app.py`: interface, seleção de tarefas e apresentação de resultados;
-- `src/core/tasks.py`: catálogo e contrato das tarefas;
-- `src/core/runner.py`: execução, Dry-Run, timeout e decodificação;
-- `src/core/diagnostics.py`: coleta técnica somente leitura;
-- `src/core/backup.py`: backup e APIs de restauração;
-- `src/core/benchmark.py`: snapshots e validação pós-reinício;
-- `src/core/reporter.py`: comparação e geração de relatórios;
-- `src/core/logger.py`: histórico e logs por execução;
-- `src/utils/admin.py`: UAC e identificação do usuário interativo;
-- `src/utils/paths.py`: recursos empacotados e diretórios graváveis.
+## Arquitetura
 
-## Desenvolvimento
+O projeto separa interface, execução administrativa, diagnóstico, persistência e utilitários.
 
-Requisitos:
+```text
+Usuário
+  │
+  ▼
+Interface CustomTkinter
+  │
+  ├── Seleção de perfil e tarefas
+  ├── Dry-Run
+  └── Diagnóstico e visualização de logs
+  │
+  ▼
+Thread de execução
+  │
+  ├── Diagnóstico/baseline
+  ├── Captura de estado
+  ├── Backup
+  ├── PowerShellRunner
+  ├── Snapshot pós-execução
+  └── Geração de relatório
+  │
+  ▼
+Logs, backups e sessões
+```
 
-- Windows 10/11;
+| Módulo | Responsabilidade |
+|---|---|
+| `src/ui/app.py` | Interface, seleção de tarefas, logs e ações do usuário |
+| `src/core/tasks.py` | Catálogo, perfil, escopo e contrato das tarefas |
+| `src/core/runner.py` | Execução do PowerShell, timeout, Dry-Run e decodificação |
+| `src/core/diagnostics.py` | Diagnóstico somente leitura por CIM/WMI e utilitários |
+| `src/core/backup.py` | Ponto de Restauração, estado real e exportação `.reg` |
+| `src/core/benchmark.py` | Snapshots, CPU, evento de boot e sessões |
+| `src/core/reporter.py` | Comparação de métricas e geração de JSON/HTML |
+| `src/core/logger.py` | Logs diário e por execução |
+| `src/utils/admin.py` | Elevação UAC e identificação do usuário |
+| `src/utils/paths.py` | Recursos empacotados e diretórios graváveis |
+
+---
+
+## Estrutura de pastas
+
+```text
+OptiDesk/
+├── .github/
+│   └── copilot-instructions.md
+├── assets/
+│   └── recursos visuais da aplicação
+├── build/
+│   └── arquivos temporários e diretórios gerados pelo PyInstaller
+├── docs/
+│   ├── ARQUITETURA.md
+│   ├── SEGURANCA_E_LIMITACOES.md
+│   └── arquitetura_app_otimizacao_ti.md
+├── src/
+│   ├── main.py
+│   ├── core/
+│   │   ├── backup.py
+│   │   ├── benchmark.py
+│   │   ├── diagnostics.py
+│   │   ├── logger.py
+│   │   ├── reporter.py
+│   │   ├── runner.py
+│   │   └── tasks.py
+│   ├── ui/
+│   │   ├── app.py
+│   │   └── frames/
+│   └── utils/
+│       ├── admin.py
+│       └── paths.py
+├── tests/
+│   ├── test_diagnostics.py
+│   ├── test_logger.py
+│   ├── test_reporter.py
+│   ├── test_runner_backup.py
+│   └── test_tasks.py
+├── .gitignore
+├── build.ps1
+├── README.md
+└── requirements.txt
+```
+
+Os diretórios `logs/`, `backups/`, `sessions/` e `build/` são gerados durante o uso ou build e não são utilizados como fonte principal do projeto.
+
+---
+
+## Execução em desenvolvimento
+
+### Requisitos
+
+- Windows 10 ou Windows 11;
 - Python 3.11 ou superior;
 - PowerShell;
-- dependências de `requirements.txt`.
+- permissões administrativas para tarefas do sistema.
 
-Criar o ambiente local:
+### Criar o ambiente
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Executar a aplicação:
+### Executar a aplicação
 
 ```powershell
 python src\main.py
 ```
 
-Executar os testes:
+Ao iniciar sem privilégios administrativos, o programa solicitará elevação UAC pelo Windows.
+
+---
+
+## Testes
+
+Execute toda a suíte:
 
 ```powershell
 python -m pytest -q
 ```
 
-Gerar o executável:
+Os testes cobrem:
+
+- diagnósticos;
+- runner e execução;
+- backup e estado;
+- catálogo de tarefas;
+- logging;
+- métricas e geração de relatórios.
+
+---
+
+## Gerar o executável
+
+Na raiz do projeto:
 
 ```powershell
 .\build.ps1
 ```
 
-O script gera `OptiDesk.exe` na raiz do projeto como aplicativo único, com interface sem console e manifesto UAC.
+O script gera `OptiDesk.exe` na raiz do projeto com:
+
+- executável único;
+- interface sem console;
+- manifesto UAC;
+- nome `OptiDesk`;
+- arquivos temporários do PyInstaller em `build/`.
+
+No ambiente atual, o ícone personalizado não é incluído porque `assets/icon.ico` não está presente no repositório.
+
+---
 
 ## Dados locais
 
-O aplicativo grava dados operacionais em:
+O aplicativo utiliza os seguintes diretórios:
 
-- `logs/`;
-- `backups/`;
-- `sessions/`.
+| Diretório | Conteúdo |
+|---|---|
+| `logs/` | Log diário e log de cada execução |
+| `backups/` | Arquivos `.reg` e estado JSON anterior |
+| `sessions/` | Baselines, relatórios e snapshots |
 
-Esses arquivos podem conter nomes de processos, comandos, caminhos locais e estado do Windows. Se as pastas do projeto não forem graváveis, `src/utils/paths.py` usa `%LOCALAPPDATA%\OptiDesk` como fallback.
+Os caminhos são resolvidos por `src/utils/paths.py`.
 
-Diretórios de trabalho, artefatos de build e executáveis devem permanecer fora do controle de versão.
+Em modo normal, o projeto tenta gravar ao lado do código ou executável. Caso a pasta não tenha permissão de escrita, o fallback é:
+
+```text
+%LOCALAPPDATA%\OptiDesk
+```
+
+Esses arquivos podem conter nomes de usuário, nomes de processos, comandos e caminhos locais do Windows. Eles não devem ser compartilhados sem revisão.
+
+## Limitações conhecidas
+
+- o Ponto de Restauração pode não estar disponível ou ser bloqueado pelas configurações do Windows;
+- a validação pós-reinício é manual;
+- CPU e memória podem variar conforme a carga atual;
+- temporários em uso por outros processos não podem ser removidos;
+- a restauração completa ainda não possui fluxo guiado na interface;
+- o resultado de executáveis externos não depende apenas do código de saída;
+- a compatibilidade pode variar conforme edição, versão e políticas locais do Windows;
+- o projeto não mede FPS, GPU ou temperatura.
+
+Mais detalhes estão disponíveis em [Segurança e limitações](docs/SEGURANCA_E_LIMITACOES.md).
 
 ## Documentação
 
-- [Arquitetura](docs/ARQUITETURA.md)
+- [Arquitetura atual](docs/ARQUITETURA.md)
 - [Segurança e limitações](docs/SEGURANCA_E_LIMITACOES.md)
