@@ -45,10 +45,14 @@ pytest
 
 ## Executar pelo executável
 
-Na raiz do projeto, execute `OptiDesk-atualizado.exe` com duplo clique.
+Na raiz do projeto, execute `OptiDesk-historico.exe` com duplo clique.
 
 O aplicativo solicitará elevação UAC antes de iniciar. Tarefas `SISTEMA` e `HKLM`
 necessitam dessa elevação; o modo Dry-Run pode ser usado sem alterações reais.
+
+Na aba **Logs**, cada execução fica salva em `logs/execution_<sessao>.log`.
+O histórico permite carregar execuções anteriores; **Limpar tela** afeta somente
+a visualização e não apaga os arquivos de log.
 
 Para gerar novamente o executável:
 

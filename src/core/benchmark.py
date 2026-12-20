@@ -53,7 +53,7 @@ class BenchmarkManager:
     def create_session(self, session_id: str | None = None) -> tuple[str, Path]:
         """Cria uma pasta de sessão e retorna seu identificador e caminho."""
         if session_id is None:
-            session_id = datetime.now().strftime("%Y-%m-%d_%H%M")
+            session_id = datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
         session_dir = self.sessions_dir / session_id
         session_dir.mkdir(parents=True, exist_ok=True)
         return session_id, session_dir

@@ -5,6 +5,7 @@ from __future__ import annotations
 import queue
 import threading
 import webbrowser
+from pathlib import Path
 from tkinter import StringVar
 from time import monotonic
 from typing import cast
@@ -14,12 +15,12 @@ import customtkinter as ctk
 from src.core.backup import BackupManager
 from src.core.benchmark import BenchmarkManager
 from src.core.diagnostics import DiagnosticsCollector
-from src.core.logger import setup_logger
+from src.core.logger import create_execution_file_handler, setup_logger
 from src.core.reporter import ReportGenerator
 from src.core.runner import PowerShellRunner
 from src.core.tasks import Perfil, Tarefa, obter_tarefas_por_perfil
 from src.utils.admin import check_hkcu_user_mismatch, is_admin
-from src.utils.paths import get_resource_path
+from src.utils.paths import get_logs_dir, get_resource_path
 
 
 class OptiDeskApp(ctk.CTk):
@@ -53,6 +54,10 @@ class OptiDeskApp(ctk.CTk):
         self._busy = False
         self._diagnostics_cache: tuple[float, str] | None = None
         self._diagnostics_cache_ttl_sec = 30.0
+        self._viewing_historical_log = False
+        self._current_run_messages: list[str] = []
+        self._execution_log_path: Path | None = None
+        self._log_history_files: dict[str, Path] = {}
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -163,9 +168,46 @@ class OptiDeskApp(ctk.CTk):
     def _create_logs_tab(self) -> None:
         frame = self.tab_logs
         frame.grid_columnconfigure(0, weight=1)
-        frame.grid_rowconfigure(0, weight=1)
+        frame.grid_rowconfigure(1, weight=1)
+
+        toolbar = ctk.CTkFrame(frame)
+        toolbar.grid(row=0, column=0, padx=12, pady=(12, 4), sticky="ew")
+        toolbar.grid_columnconfigure(0, weight=1)
+        self.log_history_var = StringVar(value="Nenhum log salvo")
+        self.log_history_menu = ctk.CTkOptionMenu(
+            toolbar,
+            variable=self.log_history_var,
+            values=["Nenhum log salvo"],
+        )
+        self.log_history_menu.grid(row=0, column=0, padx=8, pady=8, sticky="ew")
+        ctk.CTkButton(
+            toolbar,
+            text="Atualizar histórico",
+            command=self._refresh_log_history,
+            width=140,
+        ).grid(row=0, column=1, padx=4, pady=8)
+        ctk.CTkButton(
+            toolbar,
+            text="Exibir selecionado",
+            command=self._show_selected_log,
+            width=140,
+        ).grid(row=0, column=2, padx=4, pady=8)
+        ctk.CTkButton(
+            toolbar,
+            text="Execução atual",
+            command=self._show_current_execution_log,
+            width=120,
+        ).grid(row=0, column=3, padx=4, pady=8)
+        ctk.CTkButton(
+            toolbar,
+            text="Limpar tela",
+            command=self._clear_log_view,
+            width=100,
+        ).grid(row=0, column=4, padx=8, pady=8)
+
         self.logs_text = ctk.CTkTextbox(frame, wrap="word")
-        self.logs_text.grid(row=0, column=0, padx=12, pady=12, sticky="nsew")
+        self.logs_text.grid(row=1, column=0, padx=12, pady=(4, 12), sticky="nsew")
+        self._refresh_log_history()
 
     def _show_diagnostics(self) -> None:
         self.content.set("Diagnóstico")
@@ -185,9 +227,59 @@ class OptiDeskApp(ctk.CTk):
                 message = self.log_queue.get_nowait()
             except queue.Empty:
                 break
-            self.logs_text.insert("end", message + "\n")
-            self.logs_text.see("end")
+            if self._execution_log_path is not None:
+                self._current_run_messages.append(message)
+            if not self._viewing_historical_log:
+                self.logs_text.insert("end", message + "\n")
+                self.logs_text.see("end")
         self.after(100, self._drain_log_queue)
+
+    def _refresh_log_history(self) -> None:
+        """Atualiza a lista de arquivos de log sem remover registros antigos."""
+        files = list(get_logs_dir().glob("execution_*.log"))
+        files.extend(get_logs_dir().glob("optidesk_*.log"))
+        unique_files = {path.resolve(): path for path in files}
+        ordered_files = sorted(
+            unique_files.values(),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+        self._log_history_files = {
+            path.name: path for path in ordered_files
+        }
+        labels = list(self._log_history_files) or ["Nenhum log salvo"]
+        selected = self.log_history_var.get()
+        self.log_history_menu.configure(values=labels)
+        self.log_history_var.set(selected if selected in labels else labels[0])
+
+    def _show_selected_log(self) -> None:
+        """Carrega o arquivo selecionado na tela, sem alterar o arquivo salvo."""
+        path = self._log_history_files.get(self.log_history_var.get())
+        if path is None:
+            return
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as log_file:
+                content = log_file.read()
+        except OSError as exc:
+            self.logger.error("Não foi possível abrir o log %s: %s", path, exc)
+            return
+        self._viewing_historical_log = True
+        self.logs_text.delete("1.0", "end")
+        self.logs_text.insert("1.0", content or "[Arquivo de log vazio]")
+        self.logs_text.see("end")
+
+    def _show_current_execution_log(self) -> None:
+        """Volta à visualização do log da execução atual."""
+        self._viewing_historical_log = False
+        self.logs_text.delete("1.0", "end")
+        if self._current_run_messages:
+            self.logs_text.insert("1.0", "\n".join(self._current_run_messages))
+            self.logs_text.see("end")
+
+    def _clear_log_view(self) -> None:
+        """Limpa somente a visualização atual; os arquivos persistidos são mantidos."""
+        self.logs_text.delete("1.0", "end")
+        self._viewing_historical_log = False
 
     def _refresh_tasks(self) -> None:
         for widget in self.tasks_frame.winfo_children():
@@ -297,75 +389,122 @@ class OptiDeskApp(ctk.CTk):
             self._show_logs()
             return
 
+        while True:
+            try:
+                self.log_queue.get_nowait()
+            except queue.Empty:
+                break
+        session_id, session_dir = self.benchmark.create_session()
+        dry_run = bool(self.dry_run.get())
+        perfil = cast(Perfil, self.profile.get())
+        self._current_run_messages = []
+        self._execution_log_path = get_logs_dir() / f"execution_{session_id}.log"
+        self._viewing_historical_log = False
+        self.logs_text.delete("1.0", "end")
+        self.logs_text.insert(
+            "1.0",
+            f"Iniciando execução {session_id}...\n",
+        )
+        self._show_logs()
         self._set_busy(True)
         threading.Thread(
             target=self._tasks_worker,
-            args=(selected,),
+            args=(selected, session_id, session_dir, dry_run, perfil),
             daemon=True,
         ).start()
 
-    def _tasks_worker(self, selected: list[Tarefa]) -> None:
-        session_id, session_dir = self.benchmark.create_session()
-        dry_run = bool(self.dry_run.get())
-
-        baseline = self.benchmark.collect_snapshot("baseline")
-        self.benchmark.save_snapshot(session_id, "baseline", baseline)
-
-        states: dict[str, object] = {}
-        self.backup.create_restore_point(session_id, dry_run=dry_run)
-        self.backup.export_hkcu_keys(session_id, dry_run=dry_run)
-
-        registry_targets = {
-            "animacoes": (
-                r"HKCU:\Control Panel\Desktop\WindowMetrics",
-                "MinAnimate",
-            ),
-            "transparencia": (
-                r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                "EnableTransparency",
-            ),
-            "sugestoes_inicio": (
-                r"HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
-                "SubscribedContent-338388Enabled",
-            ),
-        }
-
-        for tarefa in selected:
-            target = registry_targets.get(tarefa.id)
-            if target is not None:
-                path, name = target
-                states[tarefa.id] = self.backup.capture_registry_property(
-                    path,
-                    name,
-                    dry_run=dry_run,
-                )
-
-        for tarefa in selected:
-            self.logger.info("Executando: %s", tarefa.nome)
-            result = self.runner.run(
-                tarefa.comando_aplicar,
-                dry_run=dry_run,
-                timeout=1200 if tarefa.id in {"dism_reparo", "sfc_reparo"} else 300,
-            )
-            if not result.success and not dry_run:
-                self.logger.error("Falha em %s: %s", tarefa.nome, result.stdout)
-
-        if not dry_run:
-            states_path = self.backup.save_state_backup(session_id, states)
-            immediate = self.benchmark.collect_snapshot("after_immediate")
-            self.benchmark.save_snapshot(session_id, "after_immediate", immediate)
-            self.benchmark.save_pending_reboot(session_id)
-            self.reporter.generate(
+    def _tasks_worker(
+        self,
+        selected: list[Tarefa],
+        session_id: str,
+        session_dir: Path,
+        dry_run: bool,
+        perfil: Perfil,
+    ) -> None:
+        session_log_handler = create_execution_file_handler(session_id)
+        self.logger.addHandler(session_log_handler)
+        try:
+            self.logger.info(
+                "Iniciando execução %s | perfil=%s | dry_run=%s | tarefas=%s",
                 session_id,
-                baseline.to_dict(),
-                immediate.to_dict(),
+                perfil,
+                dry_run,
+                ", ".join(tarefa.id for tarefa in selected),
             )
-            self.logger.info("Sessão criada em: %s", session_dir)
-            self.logger.info("Backup de estado: %s", states_path)
-        else:
-            self.logger.info("Dry-Run concluído: nenhuma alteração foi aplicada.")
+            baseline = self.benchmark.collect_snapshot("baseline")
+            self.benchmark.save_snapshot(session_id, "baseline", baseline)
 
-        self.after(0, lambda: self._set_busy(False))
+            states: dict[str, object] = {}
+            self.backup.create_restore_point(session_id, dry_run=dry_run)
+            self.backup.export_hkcu_keys(session_id, dry_run=dry_run)
+
+            registry_targets = {
+                "animacoes": (
+                    r"HKCU:\Control Panel\Desktop\WindowMetrics",
+                    "MinAnimate",
+                ),
+                "transparencia": (
+                    r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "EnableTransparency",
+                ),
+                "sugestoes_inicio": (
+                    r"HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
+                    "SubscribedContent-338388Enabled",
+                ),
+            }
+
+            for tarefa in selected:
+                target = registry_targets.get(tarefa.id)
+                if target is not None:
+                    path, name = target
+                    states[tarefa.id] = self.backup.capture_registry_property(
+                        path,
+                        name,
+                        dry_run=dry_run,
+                    )
+
+            for tarefa in selected:
+                self.logger.info("Executando: %s", tarefa.nome)
+                result = self.runner.run(
+                    tarefa.comando_aplicar,
+                    dry_run=dry_run,
+                    timeout=1200 if tarefa.id in {"dism_reparo", "sfc_reparo"} else 300,
+                )
+                if not result.success and not dry_run:
+                    self.logger.error(
+                        "Falha em %s (rc=%s, timeout=%s): %s",
+                        tarefa.nome,
+                        result.returncode,
+                        result.timed_out,
+                        result.stdout,
+                    )
+
+            if not dry_run:
+                states_path = self.backup.save_state_backup(session_id, states)
+                immediate = self.benchmark.collect_snapshot("after_immediate")
+                self.benchmark.save_snapshot(session_id, "after_immediate", immediate)
+                self.benchmark.save_pending_reboot(session_id)
+                self.reporter.generate(
+                    session_id,
+                    baseline.to_dict(),
+                    immediate.to_dict(),
+                )
+                self.logger.info("Sessão criada em: %s", session_dir)
+                self.logger.info("Backup de estado: %s", states_path)
+            else:
+                self.logger.info("Dry-Run concluído: nenhuma alteração foi aplicada.")
+            self.logger.info("Execução %s concluída.", session_id)
+        finally:
+            self.logger.removeHandler(session_log_handler)
+            session_log_handler.close()
+            self.after(0, self._finish_task_run)
+
+    def _finish_task_run(self) -> None:
+        """Atualiza o histórico depois de finalizar a execução."""
+        self._set_busy(False)
+        self._refresh_log_history()
+        if self._execution_log_path is not None:
+            self.log_history_var.set(self._execution_log_path.name)
 
     def _open_latest_report(self) -> None:
         sessions_dir = self.reporter.sessions_dir

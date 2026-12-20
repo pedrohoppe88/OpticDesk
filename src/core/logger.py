@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import queue
 from datetime import datetime
+from pathlib import Path
 
 from src.utils.paths import get_logs_dir
 
@@ -22,6 +23,35 @@ class QueueLogHandler(logging.Handler):
             self.log_queue.put_nowait(msg)
         except Exception:
             self.handleError(record)
+
+
+def create_execution_file_handler(
+    session_id: str,
+    logs_dir: Path | None = None,
+) -> logging.FileHandler:
+    """Cria um handler de arquivo exclusivo para uma execução."""
+    safe_session_id = "".join(
+        character
+        for character in session_id
+        if character.isalnum() or character in {"-", "_"}
+    )
+    if not safe_session_id:
+        raise ValueError("O identificador da execução não pode ser vazio.")
+
+    directory = logs_dir or get_logs_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(
+        directory / f"execution_{safe_session_id}.log",
+        mode="a",
+        encoding="utf-8",
+    )
+    handler.setFormatter(
+        logging.Formatter(
+            fmt="%(asctime)s [%(levelname)s] %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    return handler
 
 
 def setup_logger(
