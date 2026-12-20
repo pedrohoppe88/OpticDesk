@@ -98,7 +98,30 @@ CATALOGO_TAREFAS: tuple[Tarefa, ...] = (
         descricao="Remove apenas arquivos temporários da pasta do usuário atual.",
         categoria="manutencao_segura",
         escopo="SISTEMA",
-        comando_aplicar="$tmp = [Environment]::GetEnvironmentVariable('TEMP', 'User'); if ($tmp -and (Test-Path $tmp)) { Get-ChildItem $tmp -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }",
+        comando_aplicar=(
+            "$tmp = [Environment]::GetEnvironmentVariable('TEMP', 'User'); "
+            "if (-not $tmp -or -not (Test-Path -LiteralPath $tmp)) { "
+            "@{ status = 'skipped'; reason = 'temp_path_unavailable'; bytes_freed = 0; failed_count = 0 } "
+            "| ConvertTo-Json -Compress; exit 0 }; "
+            "$items = @(Get-ChildItem -LiteralPath $tmp -Force -ErrorAction SilentlyContinue); "
+            "$beforeMeasure = Get-ChildItem -LiteralPath $tmp -File -Recurse -Force -ErrorAction SilentlyContinue "
+            "| Measure-Object -Property Length -Sum; "
+            "$before = if ($null -ne $beforeMeasure.Sum) { [long]$beforeMeasure.Sum } else { 0 }; "
+            "$errors = @(); "
+            "foreach ($item in $items) { "
+            "try { Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop } "
+            "catch { $errors += ('{0}: {1}' -f $item.FullName, $_.Exception.Message) } }; "
+            "$afterMeasure = Get-ChildItem -LiteralPath $tmp -File -Recurse -Force -ErrorAction SilentlyContinue "
+            "| Measure-Object -Property Length -Sum; "
+            "$after = if ($null -ne $afterMeasure.Sum) { [long]$afterMeasure.Sum } else { 0 }; "
+            "$freed = [math]::Max(0, $before - $after); "
+            "$status = if ($errors.Count -eq 0) { 'completed' } else { 'partial' }; "
+            "@{ status = $status; "
+            "path = $tmp; bytes_before = $before; bytes_after = $after; bytes_freed = $freed; "
+            "item_count = $items.Count; failed_count = $errors.Count; errors = @($errors | Select-Object -First 10) } "
+            "| ConvertTo-Json -Depth 3 -Compress; "
+            "if ($errors.Count -gt 0) { exit 1 }"
+        ),
         comando_verificar="@{ TempPath = [Environment]::GetEnvironmentVariable('TEMP', 'User') } | ConvertTo-Json -Compress",
         requer_reinicio=False,
         risco="baixo",
@@ -180,19 +203,6 @@ CATALOGO_TAREFAS: tuple[Tarefa, ...] = (
             "DWord",
         ),
         risco="baixo",
-    ),
-    Tarefa(
-        id="servicos_jogos",
-        nome="Serviços temporários de jogos",
-        descricao="Não altera serviços; prepara o sistema para executar o plano gamer sem modificações permanentes.",
-        categoria="gamer",
-        escopo="SISTEMA",
-        perfis=["gamer"],
-        comando_aplicar="@{ perfil = 'gamer'; alteracoes = @('nenhuma') } | ConvertTo-Json -Compress",
-        comando_verificar="@{ perfil = 'gamer'; alteracoes = @('nenhuma') } | ConvertTo-Json -Compress",
-        requer_reinicio=False,
-        risco="baixo",
-        aviso="Esta tarefa não altera serviços ou desativa recursos do Windows.",
     ),
 )
 

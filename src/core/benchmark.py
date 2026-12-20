@@ -93,8 +93,7 @@ class BenchmarkManager:
             "if ($e) { "
             "$xml = [xml]$e.ToXml(); "
             "$boot = $xml.Event.EventData.Data | Where-Object { $_.Name -eq 'BootTime' } | Select-Object -First 1 -ExpandProperty '#text'; "
-            "$start = $xml.Event.EventData.Data | Where-Object { $_.Name -eq 'BootTimeMs' } | Select-Object -First 1 -ExpandProperty '#text'; "
-            "@{ boot_event_timestamp = $e.TimeCreated.ToString('o'); boot_time_sec = if ($start) { [double]$start / 1000 } elseif ($boot) { [double]$boot } else { $null } } | ConvertTo-Json -Compress "
+            "@{ boot_event_timestamp = $e.TimeCreated.ToString('o'); boot_time_sec = if ($boot -and [double]$boot -gt 0) { [math]::Round([double]$boot / 1000, 3) } else { $null } } | ConvertTo-Json -Compress "
             "} else { @{ boot_event_timestamp = $null; boot_time_sec = $null } | ConvertTo-Json -Compress }"
         )
         result = self.runner.run(ps_cmd, dry_run=False, timeout=TIMEOUT_RAPIDO)

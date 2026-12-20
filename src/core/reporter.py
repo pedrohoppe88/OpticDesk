@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from src.utils.paths import get_sessions_dir
 
-Classificacao = Literal["improved", "stable", "regressed"]
+Classificacao = Literal["improved", "stable", "regressed", "unavailable"]
 
 
 def classificar_variacao(
@@ -22,7 +22,7 @@ def classificar_variacao(
 ) -> tuple[Classificacao, float | None]:
     """Classifica uma variação usando margens percentuais e absolutas de ruído."""
     if antes is None or depois is None:
-        return "stable", None
+        return "unavailable", None
 
     delta = depois - antes
     noise = max(abs(antes) * deadzone_percent / 100.0, deadzone_absolute)
@@ -144,6 +144,7 @@ th {{ background: #24272d; }}
 .improved {{ color: #6ee7a8; }}
 .stable {{ color: #e5e7eb; }}
 .regressed {{ color: #f87171; }}
+.unavailable {{ color: #fbbf24; }}
 </style>
 </head>
 <body>

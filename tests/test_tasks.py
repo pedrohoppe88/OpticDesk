@@ -31,7 +31,7 @@ def test_perfil_gamer_retorna_tarefas_compativeis() -> None:
 
     assert "dism_reparo" in ids
     assert "defrag_otimizado" in ids
-    assert "servicos_jogos" in ids
+    assert "servicos_jogos" not in ids
 
 
 def test_obter_tarefa_por_id() -> None:
@@ -73,3 +73,13 @@ def test_otimizacao_unidades_separa_ssd_e_hdd() -> None:
     assert "defrag.exe" in tarefa.comando_aplicar
     assert "$env:SystemDrive" in tarefa.comando_aplicar
     assert "/O" in tarefa.comando_aplicar
+
+
+def test_limpeza_temporarios_informa_bytes_liberados_e_falhas() -> None:
+    tarefa = obter_tarefa_por_id("temporarios_usuario")
+
+    assert tarefa is not None
+    assert "bytes_freed" in tarefa.comando_aplicar
+    assert "failed_count" in tarefa.comando_aplicar
+    assert "status = $status" in tarefa.comando_aplicar
+    assert "exit 1" in tarefa.comando_aplicar
