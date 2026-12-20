@@ -41,7 +41,7 @@ O aplicativo não garante aumento de FPS, redução de tempo de boot ou qualquer
 
 Para inspecionar um log salvo, abra a aba **Logs**, selecione o arquivo no histórico e clique em **Exibir selecionado**. Use **Execução atual** para voltar ao log ao vivo. Os logs persistidos ficam em `logs/`; backups em `backups/`; sessões e relatórios em `sessions/`.
 
-## Para recrutadores e tech leads
+## Fixa técnica
 
 ### Destaques técnicos
 
