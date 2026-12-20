@@ -13,7 +13,7 @@ python -m PyInstaller `
     --onefile `
     --windowed `
     --uac-admin `
-    --name "OptiDesk-historico" `
+    --name "OptiDesk" `
     --distpath "." `
     --workpath "build" `
     --specpath "build" `

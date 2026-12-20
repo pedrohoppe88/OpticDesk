@@ -18,7 +18,7 @@ from src.core.benchmark import BenchmarkManager
 from src.core.diagnostics import DiagnosticsCollector
 from src.core.logger import create_execution_file_handler, setup_logger
 from src.core.reporter import ReportGenerator
-from src.core.runner import PowerShellRunner
+from src.core.runner import ExecutionResult, PowerShellRunner
 from src.core.tasks import Perfil, Tarefa, obter_tarefas_por_perfil
 from src.utils.admin import check_hkcu_user_mismatch, is_admin
 from src.utils.paths import get_logs_dir, get_resource_path
@@ -130,12 +130,18 @@ class OptiDeskApp(ctk.CTk):
     def _create_diagnostics_tab(self) -> None:
         frame = self.tab_diagnostics
         frame.grid_columnconfigure(0, weight=1)
+        frame.grid_columnconfigure(1, weight=1)
 
         ctk.CTkButton(
             frame,
             text="Coletar diagnóstico",
             command=self._collect_diagnostics,
         ).grid(row=0, column=0, padx=12, pady=12, sticky="w")
+        ctk.CTkButton(
+            frame,
+            text="Analisar Component Store (DISM)",
+            command=self._analyze_component_store,
+        ).grid(row=0, column=1, padx=12, pady=12, sticky="w")
 
         self.diagnostics_text = ctk.CTkTextbox(frame, wrap="word")
         self.diagnostics_text.grid(row=1, column=0, padx=12, pady=(4, 12), sticky="nsew")
@@ -339,8 +345,38 @@ class OptiDeskApp(ctk.CTk):
             f"Atividade pontual dos discos: {data['disk_activity']}\n"
             f"Notebook: {data['is_laptop']}\n"
             f"Top processos RAM: {data['top_ram_processes']}\n"
+            f"Top processos CPU acumulada (segundos): {data['top_cpu_processes']}\n"
         )
         self.after(0, lambda: self._finish_diagnostics(text))
+
+    def _analyze_component_store(self) -> None:
+        if self._busy:
+            return
+        self._set_busy(True)
+        self.diagnostics_text.delete("1.0", "end")
+        self.diagnostics_text.insert(
+            "1.0",
+            "Analisando o Component Store com DISM. Isso pode levar alguns minutos...\n",
+        )
+        threading.Thread(
+            target=self._component_store_worker,
+            daemon=True,
+        ).start()
+
+    def _component_store_worker(self) -> None:
+        result = self.diagnostics.analyze_component_store()
+        self.after(0, lambda: self._finish_component_store_analysis(result))
+
+    def _finish_component_store_analysis(self, result: ExecutionResult) -> None:
+        output = result.stdout.strip() or "(DISM não retornou texto.)"
+        status = "concluída" if result.success else "falhou"
+        text = (
+            f"Análise do Component Store {status} "
+            f"(código {result.returncode}, {result.duration_sec:.1f}s):\n{output}"
+        )
+        self.diagnostics_text.delete("1.0", "end")
+        self.diagnostics_text.insert("1.0", text)
+        self._set_busy(False)
 
     def _finish_diagnostics(self, text: str) -> None:
         self.diagnostics_text.delete("1.0", "end")
@@ -447,37 +483,49 @@ class OptiDeskApp(ctk.CTk):
             self.backup.create_restore_point(session_id, dry_run=dry_run)
             self.backup.export_hkcu_keys(session_id, dry_run=dry_run)
 
-            registry_targets = {
-                "animacoes": (
-                    r"HKCU:\Control Panel\Desktop\WindowMetrics",
-                    "MinAnimate",
-                ),
-                "transparencia": (
-                    r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                    "EnableTransparency",
-                ),
-                "sugestoes_inicio": (
-                    r"HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
-                    "SubscribedContent-338388Enabled",
-                ),
-            }
-
             for tarefa in selected:
-                target = registry_targets.get(tarefa.id)
-                if target is not None:
-                    path, name = target
-                    states[tarefa.id] = self.backup.capture_registry_property(
-                        path,
-                        name,
-                        dry_run=dry_run,
-                    )
+                if tarefa.propriedades_registro:
+                    try:
+                        entries = [
+                            self.backup.capture_registry_property(
+                                path,
+                                name,
+                                dry_run=dry_run,
+                            )
+                            for path, name in tarefa.propriedades_registro
+                        ]
+                    except RuntimeError as exc:
+                        self.logger.error(
+                            "Execução cancelada antes de alterar %s: "
+                            "não foi possível capturar o estado original (%s).",
+                            tarefa.nome,
+                            exc,
+                        )
+                        return
+                    states[tarefa.id] = {
+                        "kind": "registry_group",
+                        "entries": entries,
+                    }
+                elif tarefa.id == "plano_energia_alto_desempenho":
+                    try:
+                        states[tarefa.id] = self.backup.capture_active_power_scheme(
+                            dry_run=dry_run,
+                        )
+                    except RuntimeError as exc:
+                        self.logger.error(
+                            "Execução cancelada antes de alterar o plano de energia: %s",
+                            exc,
+                        )
+                        return
 
             for tarefa in selected:
                 self.logger.info("Executando: %s", tarefa.nome)
                 result = self.runner.run(
                     tarefa.comando_aplicar,
                     dry_run=dry_run,
-                    timeout=1200 if tarefa.id in {"dism_reparo", "sfc_reparo"} else 300,
+                    timeout=1200
+                    if tarefa.id in {"dism_reparo", "sfc_reparo", "winsxs_cleanup"}
+                    else 300,
                 )
                 task_status = "simulated" if dry_run else (
                     "completed" if result.success else "failed"
@@ -505,6 +553,28 @@ class OptiDeskApp(ctk.CTk):
                                 if not result.success and reported_status == "completed"
                                 else reported_status
                             )
+                if (
+                    tarefa.id == "plano_energia_alto_desempenho"
+                    and not dry_run
+                ):
+                    try:
+                        task_output = json.loads(result.stdout.strip().splitlines()[-1])
+                    except (json.JSONDecodeError, IndexError):
+                        self.logger.warning(
+                            "A tarefa de plano de energia não retornou o resumo JSON esperado."
+                        )
+                        task_status = "failed"
+                    else:
+                        if (
+                            isinstance(task_output, dict)
+                            and task_output.get("status") in {"completed", "skipped"}
+                        ):
+                            task_status = str(task_output["status"])
+                        else:
+                            self.logger.warning(
+                                "A tarefa de plano de energia retornou um status JSON inválido."
+                            )
+                            task_status = "failed"
 
                 task_results.append(
                     {

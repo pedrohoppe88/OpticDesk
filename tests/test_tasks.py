@@ -34,6 +34,55 @@ def test_perfil_gamer_retorna_tarefas_compativeis() -> None:
     assert "servicos_jogos" not in ids
 
 
+def test_novas_tarefas_elegiveis_por_perfil() -> None:
+    gamer_ids = {tarefa.id for tarefa in obter_tarefas_por_perfil("gamer")}
+    modesto_ids = {tarefa.id for tarefa in obter_tarefas_por_perfil("modesto")}
+    corporativo_ids = {tarefa.id for tarefa in obter_tarefas_por_perfil("corporativo")}
+
+    assert "game_mode" in gamer_ids
+    assert "game_mode" not in modesto_ids
+    assert "game_dvr_off" in gamer_ids | modesto_ids
+    assert "apps_segundo_plano_off" in gamer_ids & modesto_ids
+    assert "fast_startup_off" in gamer_ids
+    assert "fast_startup_off" not in modesto_ids | corporativo_ids
+    assert "plano_energia_alto_desempenho" in gamer_ids
+    assert "winsxs_cleanup" in gamer_ids & modesto_ids & corporativo_ids
+    winsxs = obter_tarefa_por_id("winsxs_cleanup")
+    assert winsxs is not None
+    assert winsxs.perfis == []
+
+
+def test_tarefas_multichave_definem_todas_as_propriedades_para_backup() -> None:
+    game_mode = obter_tarefa_por_id("game_mode")
+    game_dvr = obter_tarefa_por_id("game_dvr_off")
+
+    assert game_mode is not None
+    assert len(game_mode.propriedades_registro) == 2
+    assert "AllowAutoGameMode" in game_mode.comando_aplicar
+    assert "AutoGameModeEnabled" in game_mode.comando_aplicar
+    assert game_dvr is not None
+    assert len(game_dvr.propriedades_registro) == 2
+    assert "GameDVR_Enabled" in game_dvr.comando_aplicar
+    assert "AppCaptureEnabled" in game_dvr.comando_aplicar
+
+
+def test_transparencia_nao_tem_barra_dupla_no_caminho() -> None:
+    tarefa = obter_tarefa_por_id("transparencia")
+
+    assert tarefa is not None
+    assert r"Microsoft\\Windows" not in (tarefa.comando_reverter or "")
+
+
+def test_plano_energia_nao_rebaixa_desempenho_maximo() -> None:
+    tarefa = obter_tarefa_por_id("plano_energia_alto_desempenho")
+
+    assert tarefa is not None
+    assert "already_ultimate_performance" in tarefa.comando_aplicar
+    assert "e9a42b02-d5df-448d-aa00-03f14749eb61" in tarefa.comando_aplicar
+    assert "1a8a1584-" in tarefa.comando_aplicar
+    assert "powercfg /list" in tarefa.comando_aplicar
+
+
 def test_obter_tarefa_por_id() -> None:
     tarefa = obter_tarefa_por_id("sfc_reparo")
 
@@ -87,4 +136,5 @@ def test_limpeza_temporarios_informa_bytes_liberados_e_falhas() -> None:
     assert "status = $status" in tarefa.comando_aplicar
     assert "$item.Name -eq '.net'" in tarefa.comando_aplicar
     assert "$item.Name -like '_MEI*'" in tarefa.comando_aplicar
-    assert "exit 1" in tarefa.comando_aplicar
+    assert "exit 0" in tarefa.comando_aplicar
+    assert "exit 1" not in tarefa.comando_aplicar

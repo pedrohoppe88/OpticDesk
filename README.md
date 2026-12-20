@@ -13,13 +13,13 @@ Ele busca reduzir execuções improvisadas e difíceis de auditar; não promete 
 
 ### Recursos disponíveis
 
-- **Diagnóstico somente leitura:** discos físicos, atividade/fila de disco reportada pelos contadores do Windows, RAM, processos com maior uso de RAM, uptime, estado de TRIM, GUID do plano de energia, gerenciamento automático do pagefile, itens de inicialização e presença de bateria.
+- **Diagnóstico somente leitura:** discos físicos, atividade/fila de disco reportada pelos contadores do Windows, RAM, processos com maior uso de RAM e CPU acumulada, uptime, estado de TRIM, GUID do plano de energia, gerenciamento automático do pagefile, itens de inicialização e presença de bateria. A análise do Component Store via DISM é separada e sob demanda.
 - **Perfis Corporativo, PC Modesto e Gamer:** filtram as tarefas exibidas. Não aplicam um conjunto automaticamente. As tarefas sem perfil associado aparecem em todos os perfis.
 - **Simulação (`Dry-Run`):** registra os comandos sem executá-los. A coleta de baseline continua sendo uma operação de diagnóstico real e somente leitura.
-- **Backups antes da execução real:** tenta criar um Ponto de Restauração, exporta duas chaves HKCU para `.reg` e tenta salvar em JSON os estados das propriedades de Registro selecionadas. A captura cobre somente as tarefas HKCU conhecidas no fluxo atual.
+- **Backups antes da execução real:** tenta criar um Ponto de Restauração, exporta duas chaves HKCU para `.reg` e salva em JSON os estados reais das propriedades de Registro das tarefas selecionadas e o GUID do plano de energia anterior. Se a leitura do Registro falhar, a execução é interrompida antes das alterações, em vez de tratar o estado como inexistente.
 - **Medição e relatório:** em uma execução real, grava `baseline.json`, `after_immediate.json`, `report.json` e `report.html`. A medição imediata fica como pendente, não como ganho confirmado; após reiniciar e aguardar a inicialização estabilizar, **Validar pós-reinício** coleta `after_reboot.json` e atualiza o relatório.
 - **Logs:** mantém um log diário do aplicativo e um arquivo `execution_<sessão>.log` por execução. Na aba **Logs**, é possível consultar arquivos anteriores. **Limpar tela** não apaga os arquivos.
-- **Tarefas disponíveis:** DISM, SFC, otimização da unidade do sistema com `defrag $env:SystemDrive /O`, limpeza de cache DNS, temporários do usuário, lixeira e alguns ajustes HKCU de interface/sugestões. A limpeza de temporários registra bytes antes/depois, bytes liberados e falhas parciais no log.
+- **Tarefas disponíveis:** DISM, SFC, otimização da unidade do sistema com `defrag $env:SystemDrive /O`, limpeza de cache DNS e temporários, ajustes de interface, Modo de Jogo, Game DVR/capturas, apps em segundo plano, Inicialização Rápida e plano de energia. A limpeza de componentes antigos do Windows Update (WinSxS) é opcional, exige seleção explícita como as demais tarefas e é irreversível. As caixas iniciam desmarcadas. A limpeza de temporários registra bytes antes/depois, bytes liberados e falhas parciais no log.
 
 ### O que o OptiDesk não faz
 
@@ -35,9 +35,9 @@ O aplicativo não garante aumento de FPS, redução de tempo de boot ou qualquer
 4. Desative o Dry-Run somente depois de revisar a seleção. Execute como Administrador para tarefas `SISTEMA`/`HKLM`; o executável solicita UAC ao abrir, ou pode ser iniciado pelo menu de contexto **Executar como administrador**.
 5. Revise o log da execução, os arquivos em `backups/` e o relatório em `sessions/<sessão>/`.
 6. Após reiniciar, aguarde a inicialização estabilizar e use **Validar pós-reinício** na aba **Logs**. A sessão só é validada se o evento de boot do Windows for diferente do registrado no baseline.
-7. Se precisar reverter, use os recursos apropriados do Windows e os backups somente após verificar o que foi capturado. A restauração guiada pelo OptiDesk ainda está em desenvolvimento.
+7. Se precisar reverter, confira o JSON em `backups/` antes de usar a API de restauração do core; não há botão de restauração na interface.
 
-**Limitações do fluxo atual:** a validação pós-reinício é manual e compara métricas que podem variar conforme a carga de trabalho; não mede FPS, GPU ou temperatura e não identifica sozinha a causa de travamentos. Não há botão de reversão na interface. Uma falha ao ler estado de Registro atualmente pode ser registrada como `existed: false`; por isso, esse campo não deve ser interpretado isoladamente como confirmação de inexistência. O Ponto de Restauração é apenas tentado e pode não estar disponível; não considere que ele foi criado sem conferir o log. Os arquivos `.reg` e JSON são evidência/backup, mas o aplicativo ainda não oferece uma experiência completa de restauração guiada.
+**Limitações do fluxo atual:** a validação pós-reinício é manual e compara métricas que podem variar conforme a carga de trabalho; o uso acumulado de CPU por processo não é uma medida instantânea. O app não mede FPS, GPU ou temperatura e não identifica sozinho a causa de travamentos. A restauração por backup existe no core, mas ainda não há botão/fluxo guiado na interface. O Ponto de Restauração é apenas tentado e pode não estar disponível; confira o log.
 
 Para inspecionar um log salvo, abra a aba **Logs**, selecione o arquivo no histórico e clique em **Exibir selecionado**. Use **Execução atual** para voltar ao log ao vivo. Os logs persistidos ficam em `logs/`; backups em `backups/`; sessões e relatórios em `sessions/`.
 
@@ -58,16 +58,13 @@ Para inspecionar um log salvo, abra a aba **Logs**, selecione o arquivo no hist�
 
 ### Estrutura versionada
 
-Árvore dos arquivos do projeto, incluindo os documentos adicionados neste conjunto. `build/`, `logs/`, `backups/` e `sessions/` são diretórios de trabalho gerados localmente e ignorados pelo Git.
+Árvore dos arquivos de código e documentação. `build/`, `dist/`, `logs/`, `backups/` e `sessions/` são diretórios de trabalho locais e são ignorados pelo Git. Executáveis `*.exe` também não devem ser versionados.
 
 ```text
 OptiDesk/
 ├── .github/
 │   └── copilot-instructions.md
 ├── .gitignore
-├── OptiDesk-atualizado.exe
-├── OptiDesk-historico.exe
-├── OptiDesk.exe
 ├── README.md
 ├── assets/
 │   └── .gitkeep
@@ -125,7 +122,20 @@ Para gerar o executável:
 .\build.ps1
 ```
 
-O script usa PyInstaller `--onefile --windowed --uac-admin` e gera `OptiDesk-historico.exe` na raiz. Se o arquivo estiver aberto, feche o aplicativo antes de recompilar. O ícone `assets/icon.ico` não está presente no repositório; nesse caso, o build prossegue sem ícone customizado.
+O script usa PyInstaller `--onefile --windowed --uac-admin` e gera `OptiDesk.exe` na raiz. Se o arquivo estiver aberto, feche o aplicativo antes de recompilar. O ícone `assets/icon.ico` não está presente no repositório; nesse caso, o build prossegue sem ícone customizado.
+
+### Publicação no GitHub e LinkedIn
+
+Antes de enviar o projeto para um repositório público:
+
+- confirme que `logs/`, `backups/`, `sessions/`, `build/`, `dist/` e arquivos `*.exe` não estão versionados;
+- não publique logs de execução, backups `.reg`, estados JSON, relatórios HTML ou capturas que mostrem nome de usuário e caminhos locais;
+- valide o conteúdo dos exemplos e capturas antes de compartilhar;
+- apresente resultados de testes como evidência técnica, sem afirmar ganho automático de FPS, velocidade de inicialização ou desempenho.
+
+### Dados gerados em execução
+
+Uma execução real cria baseline, captura temporária de estado, logs e relatórios. Arquivos em `logs/`, `backups/` e `sessions/` podem conter nomes de processos, comandos, propriedades do Registro e caminhos locais do Windows. O projeto prefere `sys._MEIPASS` para recursos empacotados e diretórios graváveis definidos por `src/utils/paths.py`, usando `%LOCALAPPDATA%\OptiDesk` como fallback.
 
 ### Roadmap
 
@@ -134,7 +144,7 @@ O script usa PyInstaller `--onefile --windowed --uac-admin` e gera `OptiDesk-his
 - [x] Diagnóstico somente leitura e interface CustomTkinter.
 - [x] Catálogo de tarefas e filtro por perfil.
 - [x] Dry-Run, logs diários e histórico de logs por execução.
-- [x] Tentativa de Ponto de Restauração, exportação `.reg` das chaves configuradas e captura de algumas propriedades HKCU em JSON.
+- [x] Tentativa de Ponto de Restauração, exportação `.reg` das chaves configuradas e captura das propriedades HKCU modificadas pela tarefa selecionada em JSON.
 - [x] Snapshots baseline e pós-execução imediata; relatório com resultados por tarefa e medições imediatas marcadas como pendentes.
 - [x] Validação manual após reinício, com `after_reboot.json` e atualização do relatório da sessão.
 - [x] Diagnóstico de atividade/fila de disco por contadores numéricos do Windows.

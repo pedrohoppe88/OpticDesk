@@ -8,7 +8,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from src.core.runner import TIMEOUT_RAPIDO, PowerShellRunner
+from src.core.runner import TIMEOUT_RAPIDO, TIMEOUT_REPARO, ExecutionResult, PowerShellRunner
 
 GUID_RE = re.compile(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
 TRIM_VALUE_RE = re.compile(r"=\s*(\d+)")
@@ -26,6 +26,7 @@ class DiagnosticsSnapshot:
     ram_free_gb: float = 0.0
     ram_used_gb: float = 0.0
     top_ram_processes: list[dict[str, Any]] = field(default_factory=list)
+    top_cpu_processes: list[dict[str, Any]] = field(default_factory=list)
     uptime_str: str = ""
     trim_disabled: int | None = None
     active_power_scheme_guid: str | None = None
@@ -111,6 +112,22 @@ class DiagnosticsCollector:
             "| ConvertTo-Json -Depth 3"
         )
 
+    def get_top_cpu_processes(self) -> list[dict[str, Any]]:
+        """Retorna os cinco processos com maior uso acumulado de CPU em segundos."""
+        return self._run_json_list(
+            "@(Get-Process | Sort-Object CPU -Descending | Select-Object -First 5 "
+            "Name, Id, @{Name='CPU_s';Expression={[math]::Round($_.CPU,1)}}) "
+            "| ConvertTo-Json -Depth 3"
+        )
+
+    def analyze_component_store(self, *, dry_run: bool = False) -> ExecutionResult:
+        """Analisa o Component Store sob demanda, sem executar uma limpeza."""
+        return self.runner.run(
+            "DISM.exe /Online /Cleanup-Image /AnalyzeComponentStore",
+            dry_run=dry_run,
+            timeout=TIMEOUT_REPARO,
+        )
+
     def get_uptime(self) -> str:
         """Retorna tempo ligado desde o último boot."""
         res = self.runner.run(
@@ -180,6 +197,7 @@ class DiagnosticsCollector:
             ram_free_gb=ram_free,
             ram_used_gb=ram_used,
             top_ram_processes=self.get_top_ram_processes(),
+            top_cpu_processes=self.get_top_cpu_processes(),
             uptime_str=self.get_uptime(),
             trim_disabled=self.get_trim_disabled(),
             active_power_scheme_guid=self.get_active_power_scheme_guid(),
