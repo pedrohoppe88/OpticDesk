@@ -37,7 +37,11 @@ O aplicativo coleta informações somente leitura, incluindo:
 
 Os perfis Corporativo, PC Modesto e Gamer filtram as tarefas exibidas, mas não aplicam alterações automaticamente. Todas as caixas começam desmarcadas.
 
+<<<<<<< HEAD
 Entre as tarefas disponíveis estão:
+=======
+## Fixa técnica
+>>>>>>> 68c76ca34261a82e2e86af6f499a4b52e5f2b08c
 
 - reparo da imagem do Windows com DISM;
 - verificação dos arquivos protegidos com SFC;
