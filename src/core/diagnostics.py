@@ -19,6 +19,7 @@ class DiagnosticsSnapshot:
     """Snapshot completo do diagnóstico somente leitura."""
 
     disks: list[dict[str, Any]] = field(default_factory=list)
+    disk_activity: list[dict[str, Any]] = field(default_factory=list)
     has_ssd: bool = False
     has_hdd: bool = False
     ram_total_gb: float = 0.0
@@ -78,6 +79,15 @@ class DiagnosticsCollector:
         """Retorna lista de discos físicos (Nome, MediaType SSD/HDD, HealthStatus)."""
         return self._run_json_list(
             "@(Get-PhysicalDisk | Select-Object FriendlyName, MediaType, HealthStatus) | ConvertTo-Json -Depth 3"
+        )
+
+    def get_disk_activity(self) -> list[dict[str, Any]]:
+        """Retorna atividade e fila por disco usando contadores numéricos do Windows."""
+        return self._run_json_list(
+            "@(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk "
+            "| Where-Object { $_.Name -ne '_Total' } "
+            "| Select-Object Name, PercentDiskTime, AvgDiskQueueLength, DiskBytesPersec) "
+            "| ConvertTo-Json -Depth 3"
         )
 
     def get_ram_info(self) -> tuple[float, float, float]:
@@ -163,6 +173,7 @@ class DiagnosticsCollector:
 
         return DiagnosticsSnapshot(
             disks=disks,
+            disk_activity=self.get_disk_activity(),
             has_ssd="SSD" in media_types,
             has_hdd="HDD" in media_types,
             ram_total_gb=ram_total,

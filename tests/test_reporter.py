@@ -73,17 +73,139 @@ def test_comparar_snapshots_nao_marca_boot_ausente_como_stable() -> None:
     assert metricas["boot_time_sec"]["classification"] == "unavailable"
 
 
+def test_snapshot_imediato_fica_pendente_ate_validacao_pos_reinicio() -> None:
+    metricas = comparar_snapshots(
+        {
+            "stage": "baseline",
+            "boot_event_timestamp": "2026-12-19T21:20:10",
+            "boot_time_sec": 108.585,
+            "cpu_usage_percent": 8.4,
+            "ram_free_gb": 4.54,
+        },
+        {
+            "stage": "after_immediate",
+            "boot_event_timestamp": "2026-12-19T21:20:10",
+            "boot_time_sec": 108.585,
+            "cpu_usage_percent": 49.3,
+            "ram_free_gb": 3.80,
+        },
+    )
+
+    assert metricas["boot_time_sec"]["classification"] == "pending"
+    assert metricas["boot_time_sec"]["delta"] is None
+    assert metricas["cpu_usage_percent"]["classification"] == "pending"
+    assert metricas["ram_free_gb"]["classification"] == "pending"
+
+
+def test_boot_so_e_comparado_quando_evento_muda_apos_reinicio() -> None:
+    metricas = comparar_snapshots(
+        {
+            "stage": "baseline",
+            "boot_event_timestamp": "2026-12-19T21:20:10",
+            "boot_time_sec": 108.585,
+        },
+        {
+            "stage": "after_reboot",
+            "boot_event_timestamp": "2026-12-19T23:40:00",
+            "boot_time_sec": 90.0,
+        },
+    )
+
+    assert metricas["boot_time_sec"]["classification"] == "improved"
+    assert metricas["boot_time_sec"]["delta"] == -18.585
+
+
+def test_boot_permanece_pendente_se_evento_nao_mudar() -> None:
+    metricas = comparar_snapshots(
+        {
+            "stage": "baseline",
+            "boot_event_timestamp": "2026-12-19T21:20:10",
+            "boot_time_sec": 108.585,
+        },
+        {
+            "stage": "after_reboot",
+            "boot_event_timestamp": "2026-12-19T21:20:10",
+            "boot_time_sec": 108.585,
+        },
+    )
+
+    assert metricas["boot_time_sec"]["classification"] == "pending"
+    assert metricas["boot_time_sec"]["delta"] is None
+
+
 def test_report_generator_cria_json_e_html(tmp_path: Path) -> None:
     generator = ReportGenerator(sessions_dir=tmp_path)
     json_path, html_path = generator.generate(
         "2026-12-19_2217",
-        {"boot_time_sec": 40.0, "cpu_usage_percent": 20.0, "ram_free_gb": 8.0},
-        {"boot_time_sec": 35.0, "cpu_usage_percent": 22.0, "ram_free_gb": 9.0},
+        {
+            "stage": "baseline",
+            "boot_event_timestamp": "2026-12-19T21:00:00",
+            "boot_time_sec": 40.0,
+            "cpu_usage_percent": 20.0,
+            "ram_free_gb": 8.0,
+        },
+        {
+            "stage": "after_immediate",
+            "boot_event_timestamp": "2026-12-19T21:00:00",
+            "boot_time_sec": 40.0,
+            "cpu_usage_percent": 22.0,
+            "ram_free_gb": 9.0,
+        },
+        task_results=[
+            {
+                "task_id": "temporarios_usuario",
+                "task_name": "Limpeza de temporários",
+                "status": "partial",
+                "returncode": 1,
+                "timed_out": False,
+            }
+        ],
     )
 
     assert json_path.exists()
     assert html_path.exists()
-    assert "Antes e Depois" in html_path.read_text(encoding="utf-8")
+    html_content = html_path.read_text(encoding="utf-8")
+    assert "Antes e Depois" in html_content
+    assert "pending_reboot_check" in html_content
+    assert "ganho de desempenho confirmado" in html_content
+    assert "Limpeza de temporários" in html_content
+    report = json_path.read_text(encoding="utf-8")
+    assert '"status": "partial"' in report
+
+
+def test_sessao_mantem_estado_e_resultados_ate_validacao_pos_reinicio(
+    tmp_path: Path,
+) -> None:
+    manager = BenchmarkManager(
+        runner=object(),  # type: ignore[arg-type]
+        logger=logging.getLogger("test_optidesk"),
+        sessions_dir=tmp_path,
+    )
+    tasks = [{"task_id": "sfc_reparo", "status": "completed"}]
+
+    manager.save_pending_reboot(
+        "session-one",
+        baseline_boot_event_timestamp="2026-12-19T21:20:10",
+        task_results=tasks,
+    )
+
+    pending = manager.get_latest_pending_session()
+    assert pending is not None
+    session_id, state = pending
+    assert session_id == "session-one"
+    assert state["task_results"] == tasks
+
+    manager.mark_reboot_check_completed(
+        session_id,
+        "2026-12-19T23:40:00",
+    )
+
+    assert manager.get_latest_pending_session() is None
+    saved_state = (tmp_path / session_id / "session_state.json").read_text(
+        encoding="utf-8"
+    )
+    assert '"status": "reboot_check_completed"' in saved_state
+    assert '"after_boot_event_timestamp": "2026-12-19T23:40:00"' in saved_state
 
 
 def test_collect_cpu_average_usa_um_unico_script(tmp_path: Path) -> None:

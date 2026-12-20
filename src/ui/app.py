@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import queue
 import threading
 import webbrowser
@@ -204,6 +205,12 @@ class OptiDeskApp(ctk.CTk):
             command=self._clear_log_view,
             width=100,
         ).grid(row=0, column=4, padx=8, pady=8)
+        ctk.CTkButton(
+            toolbar,
+            text="Validar pós-reinício",
+            command=self._validate_latest_pending_reboot,
+            width=150,
+        ).grid(row=0, column=5, padx=4, pady=8)
 
         self.logs_text = ctk.CTkTextbox(frame, wrap="word")
         self.logs_text.grid(row=1, column=0, padx=12, pady=(4, 12), sticky="nsew")
@@ -329,6 +336,7 @@ class OptiDeskApp(ctk.CTk):
             f"TRIM desativado: {data['trim_disabled']}\n"
             f"Plano ativo: {data['active_power_scheme_guid']}\n"
             f"Pagefile automático: {data['automatic_pagefile']}\n"
+            f"Atividade pontual dos discos: {data['disk_activity']}\n"
             f"Notebook: {data['is_laptop']}\n"
             f"Top processos RAM: {data['top_ram_processes']}\n"
         )
@@ -423,6 +431,7 @@ class OptiDeskApp(ctk.CTk):
     ) -> None:
         session_log_handler = create_execution_file_handler(session_id)
         self.logger.addHandler(session_log_handler)
+        task_results: list[dict[str, object]] = []
         try:
             self.logger.info(
                 "Iniciando execução %s | perfil=%s | dry_run=%s | tarefas=%s",
@@ -470,6 +479,42 @@ class OptiDeskApp(ctk.CTk):
                     dry_run=dry_run,
                     timeout=1200 if tarefa.id in {"dism_reparo", "sfc_reparo"} else 300,
                 )
+                task_status = "simulated" if dry_run else (
+                    "completed" if result.success else "failed"
+                )
+                if tarefa.id == "temporarios_usuario" and not dry_run:
+                    try:
+                        task_output = json.loads(result.stdout.strip().splitlines()[-1])
+                    except (json.JSONDecodeError, IndexError):
+                        self.logger.warning(
+                            "A limpeza de temporários não retornou o resumo JSON esperado."
+                        )
+                        task_status = "failed"
+                    else:
+                        if not isinstance(task_output, dict) or task_output.get(
+                            "status"
+                        ) not in {"completed", "partial", "skipped"}:
+                            self.logger.warning(
+                                "A limpeza de temporários retornou um status JSON inválido."
+                            )
+                            task_status = "failed"
+                        else:
+                            reported_status = str(task_output["status"])
+                            task_status = (
+                                "failed"
+                                if not result.success and reported_status == "completed"
+                                else reported_status
+                            )
+
+                task_results.append(
+                    {
+                        "task_id": tarefa.id,
+                        "task_name": tarefa.nome,
+                        "status": task_status,
+                        "returncode": result.returncode,
+                        "timed_out": result.timed_out,
+                    }
+                )
                 if not result.success and not dry_run:
                     self.logger.error(
                         "Falha em %s (rc=%s, timeout=%s): %s",
@@ -478,22 +523,179 @@ class OptiDeskApp(ctk.CTk):
                         result.timed_out,
                         result.stdout,
                     )
+                elif task_status in {"partial", "skipped"}:
+                    self.logger.warning(
+                        "Tarefa %s terminou parcialmente: %s",
+                        tarefa.nome,
+                        result.stdout,
+                    )
+                else:
+                    self.logger.info("Resultado de %s: %s", tarefa.nome, task_status)
 
             if not dry_run:
                 states_path = self.backup.save_state_backup(session_id, states)
                 immediate = self.benchmark.collect_snapshot("after_immediate")
                 self.benchmark.save_snapshot(session_id, "after_immediate", immediate)
-                self.benchmark.save_pending_reboot(session_id)
+                self.benchmark.save_pending_reboot(
+                    session_id,
+                    baseline_boot_event_timestamp=baseline.boot_event_timestamp,
+                    task_results=task_results,
+                )
                 self.reporter.generate(
                     session_id,
                     baseline.to_dict(),
                     immediate.to_dict(),
+                    task_results=task_results,
                 )
                 self.logger.info("Sessão criada em: %s", session_dir)
                 self.logger.info("Backup de estado: %s", states_path)
+                statuses = [str(result["status"]) for result in task_results]
+                completed_count = statuses.count("completed")
+                partial_count = statuses.count("partial") + statuses.count("skipped")
+                failed_count = statuses.count("failed")
+                if partial_count or failed_count:
+                    self.logger.warning(
+                        "Execução %s finalizada com pendências: %s concluídas, "
+                        "%s parciais/ignoradas, %s falharam.",
+                        session_id,
+                        completed_count,
+                        partial_count,
+                        failed_count,
+                    )
+                else:
+                    self.logger.info(
+                        "Execução %s concluída: %s tarefas concluídas.",
+                        session_id,
+                        completed_count,
+                    )
             else:
-                self.logger.info("Dry-Run concluído: nenhuma alteração foi aplicada.")
-            self.logger.info("Execução %s concluída.", session_id)
+                self.logger.info(
+                    "Dry-Run concluído: nenhuma alteração foi aplicada; "
+                    "%s tarefas simuladas.",
+                    len(task_results),
+                )
+        finally:
+            self.logger.removeHandler(session_log_handler)
+            session_log_handler.close()
+            self.after(0, self._finish_task_run)
+
+    def _validate_latest_pending_reboot(self) -> None:
+        """Inicia a validação da sessão mais recente após uma reinicialização."""
+        if self._busy:
+            return
+        pending = self.benchmark.get_latest_pending_session()
+        if pending is None:
+            self.logger.info("Não há sessão aguardando validação pós-reinício.")
+            return
+
+        session_id, state = pending
+        if not state.get("baseline_boot_event_timestamp"):
+            baseline = self.benchmark.load_snapshot(session_id, "baseline")
+            baseline_boot = baseline.get("boot_event_timestamp")
+            if baseline_boot:
+                state["baseline_boot_event_timestamp"] = baseline_boot
+                self.logger.info(
+                    "Usando o timestamp do snapshot baseline para validar a sessão %s.",
+                    session_id,
+                )
+            else:
+                self.logger.warning(
+                    "A sessão %s não possui timestamp de boot inicial; "
+                    "não é possível confirmar o reinício.",
+                    session_id,
+                )
+                return
+
+        self._execution_log_path = get_logs_dir() / f"execution_{session_id}.log"
+        self._current_run_messages = []
+        self._viewing_historical_log = False
+        self.logs_text.delete("1.0", "end")
+        self.logs_text.insert(
+            "1.0",
+            f"Validando sessão {session_id} após reinício...\n",
+        )
+        self._show_logs()
+        self._set_busy(True)
+        threading.Thread(
+            target=self._reboot_validation_worker,
+            args=(session_id, state),
+            daemon=True,
+        ).start()
+
+    def _reboot_validation_worker(
+        self,
+        session_id: str,
+        state: dict[str, object],
+    ) -> None:
+        """Coleta e salva o snapshot quando um novo evento de boot é confirmado."""
+        session_log_handler = create_execution_file_handler(session_id)
+        self.logger.addHandler(session_log_handler)
+        try:
+            baseline_boot = state.get("baseline_boot_event_timestamp")
+            current_boot = self.benchmark.get_boot_event()
+            current_timestamp = current_boot.get("boot_event_timestamp")
+            if not current_timestamp:
+                self.logger.error(
+                    "Não foi possível ler um evento de boot para validar a sessão %s.",
+                    session_id,
+                )
+                return
+            if current_timestamp == baseline_boot:
+                self.logger.warning(
+                    "Nenhum novo boot detectado para a sessão %s. "
+                    "Reinicie o Windows e aguarde a inicialização estabilizar.",
+                    session_id,
+                )
+                return
+
+            baseline = self.benchmark.load_snapshot(session_id, "baseline")
+            if not baseline:
+                self.logger.error(
+                    "Snapshot baseline ausente para a sessão %s; "
+                    "não é possível gerar a comparação pós-reinício.",
+                    session_id,
+                )
+                return
+
+            after_reboot = self.benchmark.collect_snapshot("after_reboot")
+            if (
+                not after_reboot.boot_event_timestamp
+                or after_reboot.boot_event_timestamp == baseline_boot
+            ):
+                self.logger.warning(
+                    "O evento de boot mudou durante a validação da sessão %s; "
+                    "nenhum snapshot pós-reinício foi confirmado.",
+                    session_id,
+                )
+                return
+
+            task_results = state.get("task_results", [])
+            if not isinstance(task_results, list) or not all(
+                isinstance(item, dict) for item in task_results
+            ):
+                self.logger.warning(
+                    "Resultados de tarefas inválidos no estado da sessão %s; "
+                    "o relatório pós-reinício não incluirá esse resumo.",
+                    session_id,
+                )
+                task_results = []
+
+            self.benchmark.save_snapshot(session_id, "after_reboot", after_reboot)
+            self.reporter.generate(
+                session_id,
+                baseline,
+                after_reboot.to_dict(),
+                task_results=task_results,
+            )
+            self.benchmark.mark_reboot_check_completed(
+                session_id,
+                after_reboot.boot_event_timestamp or current_timestamp,
+            )
+            self.logger.info(
+                "Validação pós-reinício concluída para a sessão %s. "
+                "Relatório atualizado.",
+                session_id,
+            )
         finally:
             self.logger.removeHandler(session_log_handler)
             session_log_handler.close()

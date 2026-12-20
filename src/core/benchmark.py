@@ -169,7 +169,13 @@ class BenchmarkManager:
         self.logger.info("Snapshot %s salvo em: %s", stage, target)
         return target
 
-    def save_pending_reboot(self, session_id: str) -> Path:
+    def save_pending_reboot(
+        self,
+        session_id: str,
+        *,
+        baseline_boot_event_timestamp: str | None,
+        task_results: list[dict[str, Any]],
+    ) -> Path:
         """Marca uma sessão aguardando a validação pós-reinício."""
         _, session_dir = self.create_session(session_id)
         target = session_dir / "session_state.json"
@@ -177,11 +183,59 @@ class BenchmarkManager:
             json.dumps(
                 {
                     "status": "pending_reboot_check",
+                    "baseline_boot_event_timestamp": baseline_boot_event_timestamp,
+                    "task_results": task_results,
                     "updated_at": datetime.now().isoformat(timespec="seconds"),
                 },
                 indent=2,
                 ensure_ascii=False,
             ),
+            encoding="utf-8",
+        )
+        return target
+
+    def get_latest_pending_session(self) -> tuple[str, dict[str, Any]] | None:
+        """Retorna a sessão mais recente que aguarda validação pós-reinício."""
+        pending: list[tuple[float, str, dict[str, Any]]] = []
+        for state_path in self.sessions_dir.glob("*/session_state.json"):
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+                modified_at = state_path.stat().st_mtime
+            except (OSError, json.JSONDecodeError) as exc:
+                self.logger.warning(
+                    "Não foi possível ler o estado da sessão %s: %s",
+                    state_path.parent.name,
+                    exc,
+                )
+                continue
+            if isinstance(state, dict) and state.get("status") == "pending_reboot_check":
+                pending.append((modified_at, state_path.parent.name, state))
+
+        if not pending:
+            return None
+        _, session_id, state = max(pending, key=lambda item: item[0])
+        return session_id, state
+
+    def mark_reboot_check_completed(
+        self,
+        session_id: str,
+        after_boot_event_timestamp: str,
+    ) -> Path:
+        """Registra que a sessão foi medida depois de um novo evento de inicialização."""
+        _, session_dir = self.create_session(session_id)
+        target = session_dir / "session_state.json"
+        state = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            raise ValueError(f"Estado inválido para a sessão {session_id}.")
+        state.update(
+            {
+                "status": "reboot_check_completed",
+                "after_boot_event_timestamp": after_boot_event_timestamp,
+                "updated_at": datetime.now().isoformat(timespec="seconds"),
+            }
+        )
+        target.write_text(
+            json.dumps(state, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
         return target

@@ -80,6 +80,11 @@ def test_limpeza_temporarios_informa_bytes_liberados_e_falhas() -> None:
 
     assert tarefa is not None
     assert "bytes_freed" in tarefa.comando_aplicar
+    assert "net_change_bytes" in tarefa.comando_aplicar
+    assert "deleted_count" in tarefa.comando_aplicar
+    assert "skipped_count" in tarefa.comando_aplicar
     assert "failed_count" in tarefa.comando_aplicar
     assert "status = $status" in tarefa.comando_aplicar
+    assert "$item.Name -eq '.net'" in tarefa.comando_aplicar
+    assert "$item.Name -like '_MEI*'" in tarefa.comando_aplicar
     assert "exit 1" in tarefa.comando_aplicar

@@ -7,12 +7,12 @@ Este documento descreve o comportamento do código atual. Itens explicitamente m
 | Módulo | Responsabilidade |
 |---|---|
 | `src/main.py` | Prepara o caminho de importação, solicita elevação UAC no Windows quando necessário e inicia a janela. |
-| `src/ui/app.py` | Interface CustomTkinter, seleção de perfil/tarefas, apresentação de diagnóstico e logs, despacho de operações para threads. |
+| `src/ui/app.py` | Interface CustomTkinter, seleção de perfil/tarefas, apresentação de diagnóstico e logs, despacho de operações para threads e validação pós-reinício sob demanda. |
 | `src/core/tasks.py` | Contrato `Tarefa`, catálogo e filtro de tarefas por perfil. |
 | `src/core/runner.py` | Execução PowerShell via `Popen`, Dry-Run, timeouts e decodificação de saída. |
 | `src/core/backup.py` | Tentativa de Ponto de Restauração, exportação de chaves `.reg`, captura e persistência de estado, além de helpers de restauração. |
-| `src/core/diagnostics.py` | Coleta somente leitura via CIM/WMI, cmdlets e saída JSON. |
-| `src/core/benchmark.py` | Snapshots, amostragem de CPU, consulta de evento de boot e persistência de estado de sessão. |
+| `src/core/diagnostics.py` | Coleta somente leitura via CIM/WMI, cmdlets e saída JSON, incluindo atividade/fila de disco. |
+| `src/core/benchmark.py` | Snapshots, amostragem de CPU, consulta de evento de boot e persistência/consulta do estado de sessão. |
 | `src/core/reporter.py` | Comparação de métricas com deadzones e geração de JSON/HTML. |
 | `src/core/logger.py` | Log diário, log individual por execução e encaminhamento de mensagens para a fila da UI. |
 | `src/utils/admin.py` | UAC e comparação entre usuário do processo e usuário interativo. |
@@ -31,10 +31,15 @@ Usuário seleciona tarefas na UI
   -> execução das tarefas por PowerShellRunner (ou apenas registro em Dry-Run)
   -> em execução real: grava state_backup JSON
   -> snapshot after_immediate
-  -> session_state = pending_reboot_check
-  -> report.json + report.html
+  -> session_state = pending_reboot_check + timestamp de boot baseline + status das tarefas
+  -> report.json + report.html com métricas imediatas pendentes
   -> logs enviados à fila da UI e gravados em logs/
 ```
+
+Após reiniciar e aguardar a inicialização estabilizar:
+  -> usuário aciona "Validar pós-reinício" na aba Logs
+  -> OptiDesk confirma que o evento de boot mudou
+  -> grava after_reboot.json, atualiza report.json/report.html e encerra o estado pendente
 
 ### Detalhes do despacho
 
@@ -43,9 +48,8 @@ Usuário seleciona tarefas na UI
 3. A UI cria um identificador com data e hora, inicializa um arquivo `logs/execution_<sessão>.log` e inicia uma thread.
 4. O baseline é coletado antes da execução. Na simulação, o diagnóstico continua sendo real e somente leitura; os comandos de alteração não são executados.
 5. Em execução real, os helpers de backup são chamados antes das tarefas. A captura JSON no fluxo visual atual cobre as propriedades de Registro conhecidas de animações, transparência e sugestões. Duas chaves HKCU fixas também são exportadas para `.reg`.
-6. Se a execução não for Dry-Run, a UI coleta `after_immediate`, grava o estado `pending_reboot_check` e cria os relatórios.
-
-O worker atual não implementa retomada de sessão após reinício. Embora exista um método genérico para salvar um snapshot com outro nome, a UI não grava `after_reboot.json` nem atualiza a sessão pendente após reinicialização.
+6. Se não for Dry-Run, a UI coleta `after_immediate`, grava o estado `pending_reboot_check` com o timestamp de boot inicial e resultados individuais das tarefas, e cria os relatórios.
+7. Depois de reiniciar, o usuário aciona **Validar pós-reinício**. A UI escolhe a sessão pendente mais recente e só continua se o timestamp do evento 100 for diferente do baseline. Se validado, coleta `after_reboot`, salva `after_reboot.json`, atualiza o relatório com os resultados das tarefas e marca a sessão como concluída. A validação é manual e requer que o log de eventos disponibilize um novo evento 100.
 
 ## Runner e concorrência
 
@@ -92,12 +96,16 @@ Uma sessão é criada em `sessions/<id>/`. O formato atual do ID usa data, hora,
 | Arquivo | Estado atual |
 |---|---|
 | `baseline.json` | Snapshot coletado antes das tarefas; criado também em Dry-Run. |
-| `after_immediate.json` | Snapshot após as tarefas numa execução real. |
-| `session_state.json` | Marca `pending_reboot_check`; não há retomada automática implementada. |
-| `after_reboot.json` | Previsto, mas não criado pelo fluxo atual. |
-| `report.json` / `report.html` | Criados na execução real usando baseline e snapshot imediato. |
+| `after_immediate.json` | Snapshot após as tarefas numa execução real; suas classificações ficam pendentes por poder refletir atividade das próprias tarefas. |
+| `session_state.json` | Guarda `pending_reboot_check`, timestamp do boot baseline e resultado por tarefa; após validação, passa a `reboot_check_completed`. |
+| `after_reboot.json` | Snapshot criado pela ação manual da aba Logs quando um novo evento de boot é confirmado. |
+| `report.json` / `report.html` | Gerados na execução real e atualizados após a validação pós-reinício. Incluem status das tarefas e as limitações da medição. |
 
 `BenchmarkManager` consulta o Event ID 100 no log Diagnostics-Performance, lê o XML do evento e amostra `Win32_Processor.LoadPercentage` em um único processo PowerShell. O uso de `winsat` é opcional no método, mas a UI não o solicita atualmente.
+
+O diagnóstico também consulta `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` para atividade, fila e taxa de bytes. Esses contadores são uma leitura pontual e não substituem o monitoramento durante a ocorrência do travamento.
+
+No snapshot `after_immediate`, valores são preservados, mas classificados como `pending`; a execução de DISM/SFC e outros comandos pode alterar CPU/RAM. A validação pós-reinício só compara `boot_time_sec` quando os timestamps de evento de boot são diferentes. Depois do reinício, CPU/RAM continuam sujeitos a diferenças de carga de trabalho.
 
 O relatório compara:
 
@@ -106,7 +114,7 @@ O relatório compara:
 - `ram_free_gb`: deadzone de 5% ou 0,25 GB;
 - métricas manuais, quando fornecidas diretamente ao gerador.
 
-Como a UI não faz a coleta pós-reinício, valores de boot do relatório imediato não demonstram uma melhoria de boot causada pelas tarefas. A coleta pós-reboot e a comparação da mesma sessão são trabalho pendente.
+Quando uma das métricas necessárias está ausente, a classificação é `unavailable`, não `stable`. Os status `pending` e `unavailable` têm significados distintos: validação não concluída versus dado não coletado.
 
 ## Contrato de dados `Tarefa`
 
@@ -134,7 +142,7 @@ class Tarefa:
 
 Categorias: `manutencao_segura`, `desempenho`, `privacidade`, `gamer`, `armazenamento`, `atualizacao`. Perfis: `corporativo`, `modesto`, `gamer`. Escopos: `HKLM`, `HKCU`, `SISTEMA`.
 
-O catálogo atual não implementa todas as categorias nem todos os campos opcionais. Por exemplo, `servicos_jogos` é um placeholder: seu comando somente emite um objeto JSON e não ajusta serviços nem jogos.
+O catálogo atual não implementa todas as categorias nem todos os campos opcionais. Não há atualmente uma tarefa específica de otimização gamer; opções de perfil gamer filtram tarefas gerais de manutenção/interface, mas não prometem alterar ou acelerar jogos.
 
 ## Decisões e trade-offs
 

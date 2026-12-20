@@ -13,13 +13,13 @@ Ele busca reduzir execuções improvisadas e difíceis de auditar; não promete 
 
 ### Recursos disponíveis
 
-- **Diagnóstico somente leitura:** discos físicos, tipo e estado reportados pelo Windows, RAM, processos com maior uso de RAM, uptime, estado de TRIM, GUID do plano de energia, gerenciamento automático do pagefile, itens de inicialização e presença de bateria.
+- **Diagnóstico somente leitura:** discos físicos, atividade/fila de disco reportada pelos contadores do Windows, RAM, processos com maior uso de RAM, uptime, estado de TRIM, GUID do plano de energia, gerenciamento automático do pagefile, itens de inicialização e presença de bateria.
 - **Perfis Corporativo, PC Modesto e Gamer:** filtram as tarefas exibidas. Não aplicam um conjunto automaticamente. As tarefas sem perfil associado aparecem em todos os perfis.
 - **Simulação (`Dry-Run`):** registra os comandos sem executá-los. A coleta de baseline continua sendo uma operação de diagnóstico real e somente leitura.
 - **Backups antes da execução real:** tenta criar um Ponto de Restauração, exporta duas chaves HKCU para `.reg` e tenta salvar em JSON os estados das propriedades de Registro selecionadas. A captura cobre somente as tarefas HKCU conhecidas no fluxo atual.
-- **Medição e relatório:** em uma execução real, grava `baseline.json`, `after_immediate.json`, `report.json` e `report.html` com comparação imediata de tempo de boot reportado, CPU média e RAM livre. As classificações usam deadzones para reduzir variações pequenas.
+- **Medição e relatório:** em uma execução real, grava `baseline.json`, `after_immediate.json`, `report.json` e `report.html`. A medição imediata fica como pendente, não como ganho confirmado; após reiniciar e aguardar a inicialização estabilizar, **Validar pós-reinício** coleta `after_reboot.json` e atualiza o relatório.
 - **Logs:** mantém um log diário do aplicativo e um arquivo `execution_<sessão>.log` por execução. Na aba **Logs**, é possível consultar arquivos anteriores. **Limpar tela** não apaga os arquivos.
-- **Tarefas disponíveis:** DISM, SFC, otimização da unidade do sistema com `defrag /O`, limpeza de cache DNS, temporários do usuário, lixeira e alguns ajustes HKCU de interface/sugestões.
+- **Tarefas disponíveis:** DISM, SFC, otimização da unidade do sistema com `defrag $env:SystemDrive /O`, limpeza de cache DNS, temporários do usuário, lixeira e alguns ajustes HKCU de interface/sugestões. A limpeza de temporários registra bytes antes/depois, bytes liberados e falhas parciais no log.
 
 ### O que o OptiDesk não faz
 
@@ -34,10 +34,10 @@ O aplicativo não garante aumento de FPS, redução de tempo de boot ou qualquer
 3. Ative **Modo Dry-Run** e confira os comandos na aba **Logs**.
 4. Desative o Dry-Run somente depois de revisar a seleção. Execute como Administrador para tarefas `SISTEMA`/`HKLM`; o executável solicita UAC ao abrir, ou pode ser iniciado pelo menu de contexto **Executar como administrador**.
 5. Revise o log da execução, os arquivos em `backups/` e o relatório em `sessions/<sessão>/`.
-6. Se for necessário reiniciar, faça isso de acordo com o efeito da tarefa e valide o sistema manualmente.
+6. Após reiniciar, aguarde a inicialização estabilizar e use **Validar pós-reinício** na aba **Logs**. A sessão só é validada se o evento de boot do Windows for diferente do registrado no baseline.
 7. Se precisar reverter, use os recursos apropriados do Windows e os backups somente após verificar o que foi capturado. A restauração guiada pelo OptiDesk ainda está em desenvolvimento.
 
-**Limitações do fluxo atual:** não há coleta automática de `after_reboot.json` nem botão de reversão na interface. Uma falha ao ler estado de Registro atualmente pode ser registrada como `existed: false`; por isso, esse campo não deve ser interpretado isoladamente como confirmação de inexistência. O Ponto de Restauração é apenas tentado e pode não estar disponível; não considere que ele foi criado sem conferir o log. Os arquivos `.reg` e JSON são evidência/backup, mas o aplicativo ainda não oferece uma experiência completa de restauração guiada.
+**Limitações do fluxo atual:** a validação pós-reinício é manual e compara métricas que podem variar conforme a carga de trabalho; não mede FPS, GPU ou temperatura e não identifica sozinha a causa de travamentos. Não há botão de reversão na interface. Uma falha ao ler estado de Registro atualmente pode ser registrada como `existed: false`; por isso, esse campo não deve ser interpretado isoladamente como confirmação de inexistência. O Ponto de Restauração é apenas tentado e pode não estar disponível; não considere que ele foi criado sem conferir o log. Os arquivos `.reg` e JSON são evidência/backup, mas o aplicativo ainda não oferece uma experiência completa de restauração guiada.
 
 Para inspecionar um log salvo, abra a aba **Logs**, selecione o arquivo no histórico e clique em **Exibir selecionado**. Use **Execução atual** para voltar ao log ao vivo. Os logs persistidos ficam em `logs/`; backups em `backups/`; sessões e relatórios em `sessions/`.
 
@@ -135,16 +135,18 @@ O script usa PyInstaller `--onefile --windowed --uac-admin` e gera `OptiDesk-his
 - [x] Catálogo de tarefas e filtro por perfil.
 - [x] Dry-Run, logs diários e histórico de logs por execução.
 - [x] Tentativa de Ponto de Restauração, exportação `.reg` das chaves configuradas e captura de algumas propriedades HKCU em JSON.
-- [x] Snapshot baseline e pós-execução imediata; geração de `report.json` e `report.html`.
+- [x] Snapshots baseline e pós-execução imediata; relatório com resultados por tarefa e medições imediatas marcadas como pendentes.
+- [x] Validação manual após reinício, com `after_reboot.json` e atualização do relatório da sessão.
+- [x] Diagnóstico de atividade/fila de disco por contadores numéricos do Windows.
+- [x] Resumo da execução que diferencia tarefas concluídas, parciais, ignoradas e falhas.
 - [x] Testes automatizados dos componentes descritos acima.
 
 **Em desenvolvimento**
 
-- [ ] Coleta e comparação vinculadas da mesma sessão depois do reinício (`after_reboot.json`).
 - [ ] Fluxo de restauração guiada na interface, usando o estado original capturado.
 - [ ] Integração do catálogo com os comandos de verificação/reversão e captura genérica de serviços/plano de energia.
-- [ ] Substituir ou remover o placeholder `servicos_jogos`: atualmente ele apenas emite JSON e não altera serviços nem otimiza jogos.
-- [ ] Melhorar a propagação e apresentação do status de erro dos comandos nativos do Windows.
+- [ ] Desenvolver uma tarefa gamer real, segura e mensurável; o catálogo atual não oferece otimização específica de jogos.
+- [ ] Diagnósticos adicionais de CPU, GPU e temperatura, respeitando a disponibilidade variável de sensores e drivers.
 - [ ] Validar o pacote em versões suportadas do Windows e Python além do ambiente local.
 
 ## Documentação
